@@ -74,10 +74,10 @@ export default function App() {
   const [customSeed, setCustomSeed] = useState<number>(11);
   const [playerCount, setPlayerCount] = useState<2 | 4>(2);
   const [botSelections, setBotSelections] = useState<BotProfileId[]>([
+    'legend',
     'conquest_heuristic',
-    'starter_python',
+    'starter_python_plus',
     'starter_cpp',
-    'starter_python',
   ]);
   const [runNonce, setRunNonce] = useState(0);
 
@@ -87,8 +87,8 @@ export default function App() {
     const spec = TOURNAMENT_MAPS[0];
     const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
     const session = new MatchSession(spec.id, cfg, spec.seed, [
+      createBotController('legend'),
       createBotController('conquest_heuristic'),
-      createBotController('starter_python'),
     ]);
     sessionRef.current = session;
     return session.toReplay();

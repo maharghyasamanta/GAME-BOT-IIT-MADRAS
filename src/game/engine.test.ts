@@ -53,6 +53,24 @@ test('Deterministic match execution produces identical replays and Conquest Heur
   }
 });
 
+test('Legend defeats Conquest Heuristic and Starter Python (Focus + Armor) on m01 and m06', () => {
+  for (const mapId of ['m01', 'm06']) {
+    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    const vsConquest = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('legend'),
+      createBotController('conquest_heuristic'),
+    ]);
+    assert.equal(vsConquest.winner, 0, `${mapId}: Legend should beat Conquest Heuristic`);
+
+    const vsPlus = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('legend'),
+      createBotController('starter_python_plus'),
+    ]);
+    assert.equal(vsPlus.winner, 0, `${mapId}: Legend should beat Starter Python (Focus + Armor)`);
+  }
+});
+
 test('GameEngine enforces oil delay, deposits, and combat bounty rules', () => {
   const cfg = createDefaultConfig({ width: 20, height: 20, start_rovers: 1, start_bank: 200 });
   const engine = new GameEngine(cfg, 2, 11, [

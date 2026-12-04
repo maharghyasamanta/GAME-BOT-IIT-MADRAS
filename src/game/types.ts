@@ -4,7 +4,12 @@ export const UPGRADE_NAMES: UpgradeType[] = ['CARGO', 'DRILL', 'ARMOR', 'WEAPON'
 export type RoverClass = 'STANDARD' | 'MINER' | 'CARRIER' | 'SCOUT';
 export const ROVER_CLASSES: RoverClass[] = ['STANDARD', 'MINER', 'CARRIER', 'SCOUT'];
 
-export type BotProfileId = 'conquest_heuristic' | 'starter_python' | 'starter_cpp';
+export type BotProfileId =
+  | 'legend'
+  | 'conquest_heuristic'
+  | 'starter_python_plus'
+  | 'starter_python'
+  | 'starter_cpp';
 
 export interface TournamentMapSpec {
   id: string;
