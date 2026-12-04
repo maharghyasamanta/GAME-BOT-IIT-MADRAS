@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "Code Conquest Studio",
+  "description": "Interactive Code Conquest tournament map explorer, deterministic match simulator, and pure-Python bot workbench.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
