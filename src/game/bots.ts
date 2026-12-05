@@ -5,6 +5,13 @@ import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeTyp
 type TileMem = '?' | '#' | '.' | 'H' | '~' | 'P';
 const INF = 1e9;
 
+// ---- Combat-upgrade tuning (HP / armor / weapon / sensor) ----
+const COMBAT_UP_MAX_LV = 2;          // armor & weapon cap in normal games
+const COMBAT_UP_MAX_LV_RICH = 3;     // allowed when bank is large and pressure is high
+const COMBAT_UP_RESERVE = 220;       // coins kept after an upgrade (rebuild fund)
+const LOW_HP_FRAC = 0.4;             // STANDARD rovers below this HP fraction fall back
+const ENABLE_SENSOR_UPGRADE = false; // set true after cq/arena bench shows it helps
+
 class BaseBotMemory {
   protected W = 0;
   protected H = 0;
@@ -1351,6 +1358,8 @@ export class LegendBot extends BaseBotMemory implements BotController {
   private scannedAt: Array<[number, number]> = [];
   private combatPressure = 0;
   private enemyTurns = 0;
+  private losses = 0;
+  private prevIds = new Set<number>();
 
   private atkDmg(view: BotPerception, cls: RoverClass, owner: number): number {
     const lv = view.players[owner]?.levels.WEAPON ?? 0;
@@ -1511,6 +1520,11 @@ export class LegendBot extends BaseBotMemory implements BotController {
     const homeIdx = hy * this.W + hx;
 
     if (view.enemies.length > 0) this.enemyTurns++;
+    const nowIds = new Set<number>(view.myRovers.map((r: Rover) => r.id));
+    let newLosses = 0;
+    for (const id of this.prevIds) if (!nowIds.has(id)) newLosses++;
+    this.prevIds = nowIds;
+    this.losses += newLosses;
     const inTurret = this.turretMask(view);
     const homeDist = this.computeHomeDist(view, inTurret);
 
@@ -1572,7 +1586,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
     }
 
     const nearThreat = view.enemies.filter((e) => manhattan(e.x, e.y, hx, hy) <= 10 || e.cls === 'STANDARD').length;
-    this.combatPressure = this.combatPressure * 0.8 + nearThreat * 2.0;
+    this.combatPressure = this.combatPressure * 0.8 + nearThreat * 2.0 + newLosses * 3.0;
 
     let totalOre = 0;
     let farOre = 0;
@@ -1629,22 +1643,46 @@ export class LegendBot extends BaseBotMemory implements BotController {
 
     const armorLv = view.players[view.me].levels.ARMOR;
     const weaponLv = view.players[view.me].levels.WEAPON;
+    const underPressure = this.enemyTurns >= 3 && (this.combatPressure >= 4.0 || this.losses >= 2);
     if (
       !chosenUpgrade &&
-      this.enemyTurns >= 4 &&
-      this.combatPressure >= 6.0 &&
-      counts.STANDARD >= 4 &&
-      nRovers >= 7 &&
-      totalOre > 600 &&
-      rem >= 75
+      underPressure &&
+      counts.STANDARD >= 3 &&
+      nRovers >= 5 &&
+      totalOre > 400 &&
+      rem >= 70
     ) {
-      if (weaponLv < Math.min(2, cfg.max_level) && weaponLv <= armorLv) {
-        const cost = getUpgradeCost(cfg, weaponLv + 1);
-        if (bank >= cost + 220) chosenUpgrade = 'WEAPON';
-      } else if (armorLv < Math.min(2, cfg.max_level)) {
-        const cost = getUpgradeCost(cfg, armorLv + 1);
-        if (bank >= cost + 220) chosenUpgrade = 'ARMOR';
+      // ARMOR (HP) protects every rover, so it goes first once we start losing units.
+      const wantArmor = this.losses >= 2 ? armorLv <= weaponLv : armorLv < weaponLv;
+      const order: UpgradeType[] = wantArmor ? ['ARMOR', 'WEAPON'] : ['WEAPON', 'ARMOR'];
+      const cap = Math.min(
+        bank >= 700 && this.combatPressure >= 8 ? COMBAT_UP_MAX_LV_RICH : COMBAT_UP_MAX_LV,
+        cfg.max_level
+      );
+      for (const up of order) {
+        const lv = view.players[view.me].levels[up];
+        if (lv >= cap) continue;
+        const cost = getUpgradeCost(cfg, lv + 1);
+        if (bank >= cost + COMBAT_UP_RESERVE) {
+          chosenUpgrade = up;
+          break;
+        }
       }
+    }
+
+    // Optional SENSOR upgrade: more vision on big, unexplored maps (off by default).
+    const sensorLv = ((view.players[view.me].levels as unknown as Record<string, number>)['SENSOR'] ?? 0);
+    if (
+      ENABLE_SENSOR_UPGRADE &&
+      !chosenUpgrade &&
+      sensorLv < 1 &&
+      cfg.max_level >= 1 &&
+      frontierCells.length > 60 &&
+      rem >= 120 &&
+      drillLv >= 1
+    ) {
+      const cost = getUpgradeCost(cfg, sensorLv + 1);
+      if (bank >= cost + 300) chosenUpgrade = 'SENSOR' as UpgradeType;
     }
 
     // Economy: Spawn decision
@@ -1852,7 +1890,10 @@ export class LegendBot extends BaseBotMemory implements BotController {
       .filter((x) => (enemyHpLeft.get(x.id) ?? 0) > 0)
       .sort((a, b) => (enemyHpLeft.get(a.id) ?? a.hp) - (enemyHpLeft.get(b.id) ?? b.hp))) {
       for (const r of reach(e)) {
-        if (r.cls === 'STANDARD' && (r.cargo <= 35 || manhattan(e.x, e.y, hx, hy) <= 5)) {
+        const retaliation = this.atkDmg(view, e.cls, e.owner);
+        const finishes = (enemyHpLeft.get(e.id) ?? 0) <= this.atkDmg(view, r.cls, view.me);
+        const healthyEnough = r.hp > retaliation * 2 || finishes;
+        if (r.cls === 'STANDARD' && healthyEnough && (r.cargo <= 35 || manhattan(e.x, e.y, hx, hy) <= 5)) {
           fireAt(r, e);
         }
       }
@@ -2022,7 +2063,12 @@ export class LegendBot extends BaseBotMemory implements BotController {
 
       // Survival retreat for non-STANDARD units
       const localThreat = threatAt[ri];
-      if (r.cls !== 'STANDARD' && localThreat > 0 && (r.hp <= localThreat * 2 || r.cargo >= 18 || localThreat >= 20)) {
+      const lowHpStd = r.cls === 'STANDARD' && r.hp < r.maxHp * LOW_HP_FRAC && r.hp <= localThreat * 2;
+      if (
+        localThreat > 0 &&
+        (lowHpStd ||
+          (r.cls !== 'STANDARD' && (r.hp <= localThreat * 2 || r.cargo >= 18 || localThreat >= 20)))
+      ) {
         if (goHome(r)) continue;
         for (let d = 0; d < 4; d++) {
           const nx = r.x + DX[d];
@@ -2095,6 +2141,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
         const huntScores: Array<{ idx: number; score: number }> = [];
         for (const e of view.enemies) {
           if (inTurret[e.y * this.W + e.x]) continue;
+          if (r.hp < r.maxHp * 0.35) continue;
           if (e.cargo < 15 && manhattan(e.x, e.y, hx, hy) > 12 && r.hp < r.maxHp * 0.6) continue;
           for (let d = 0; d < 4; d++) {
             const nx = e.x + DX[d];
