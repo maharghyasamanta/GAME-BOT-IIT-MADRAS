@@ -180,6 +180,7 @@ export interface TurnSnapshot {
   events: TurnEvent[];
   visibleMasks: Uint8Array[];
   sensedMasks: Uint8Array[];
+  revealedMasks: Uint8Array[];
 }
 
 export interface MatchReplay {

@@ -49,6 +49,12 @@ class BaseBotMemory {
       } else if (view.oil[i]) this.tile[i] = '~';
       else this.tile[i] = '.';
 
+      if (view.sensedMask[i] && this.tile[i] !== 'H') {
+        this.safe[i] = 1;
+      } else if (this.tile[i] === '#' || this.tile[i] === '~' || this.tile[i] === 'P') {
+        this.safe[i] = 1;
+      }
+
       this.ore[i] = view.ore[i];
       this.coins[i] = view.coins[i];
     }
@@ -61,6 +67,11 @@ class BaseBotMemory {
     }
     for (const r of view.myRovers) {
       const idx = r.y * this.W + r.x;
+      this.safe[idx] = 1;
+      if (this.tile[idx] === 'H') this.tile[idx] = '.';
+    }
+    for (const e of view.enemies) {
+      const idx = e.y * this.W + e.x;
       this.safe[idx] = 1;
       if (this.tile[idx] === 'H') this.tile[idx] = '.';
     }
@@ -433,6 +444,24 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
             buckets[nd].push(ni);
           }
         }
+        const pe = this.portalExit[cur];
+        if (pe >= 0 && !inTurret[pe] && this.tile[pe] !== '#' && this.tile[pe] !== 'H') {
+          const px = pe % this.W;
+          const py = Math.trunc(pe / this.W);
+          for (let dir = 0; dir < 4; dir++) {
+            const sx = px + DX[dir];
+            const sy = py + DY[dir];
+            if (sx < 0 || sy < 0 || sx >= this.W || sy >= this.H) continue;
+            const si = sy * this.W + sx;
+            if (this.tile[si] === '#' || this.tile[si] === 'H' || inTurret[si]) continue;
+            const nd = d + 1;
+            if (nd < distArr[si]) {
+              distArr[si] = nd;
+              while (buckets.length <= nd) buckets.push([]);
+              buckets[nd].push(si);
+            }
+          }
+        }
       }
     }
     return distArr;
@@ -465,30 +494,25 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
           const ni = ny * this.W + nx;
           const t = this.tile[ni];
           if (t === '#' || t === 'H' || blockedMask[ni] || inTurret[ni]) continue;
-          if (avoidDanger && avoidDanger[ni]) continue;
 
-          let stepCost = t === '~' ? 2 : 1;
-          if (t === '?') stepCost += 1;
-          if (!this.safe[ni] && t !== '~' && t !== 'P') stepCost += 1;
+          const pe = this.portalExit[ni];
+          if (pe >= 0 && (blockedMask[pe] || inTurret[pe])) continue;
+          const land = pe >= 0 ? pe : ni;
+          if (avoidDanger && avoidDanger[land]) continue;
+
+          const lt = this.tile[land];
+          let stepCost = lt === '~' ? 2 : 1;
+          if (lt === '?') stepCost += 1;
+          if (!this.safe[land] && lt !== '~' && lt !== 'P') stepCost += 1;
           if (softMask && softMask[ni]) stepCost += 4;
 
           const nd = d + stepCost;
           const fd = cur === startIdx ? dir : firstDir[cur];
-          if (nd < distArr[ni]) {
-            distArr[ni] = nd;
-            firstDir[ni] = fd;
+          if (nd < distArr[land]) {
+            distArr[land] = nd;
+            firstDir[land] = fd;
             while (buckets.length <= nd) buckets.push([]);
-            buckets[nd].push(ni);
-          }
-        }
-        const pe = this.portalExit[cur];
-        if (pe >= 0 && !blockedMask[pe] && !inTurret[pe] && (!avoidDanger || !avoidDanger[pe])) {
-          const nd = d + 1;
-          if (nd < distArr[pe]) {
-            distArr[pe] = nd;
-            firstDir[pe] = firstDir[cur];
-            while (buckets.length <= nd) buckets.push([]);
-            buckets[nd].push(pe);
+            buckets[nd].push(land);
           }
         }
       }
@@ -526,16 +550,13 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
     const threatAt = new Int32Array(this.N);
     for (const e of view.enemies) {
       const edmg = this.atkDmg(view, e.cls, e.owner);
-      for (const [dx, dy] of [
-        [0, 0],
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nx = e.x + dx;
+      for (let dy = -atkRange; dy <= atkRange; dy++) {
         const ny = e.y + dy;
-        if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
+        if (ny < 0 || ny >= this.H) continue;
+        const remDx = atkRange - Math.abs(dy);
+        for (let dx = -remDx; dx <= remDx; dx++) {
+          const nx = e.x + dx;
+          if (nx < 0 || nx >= this.W) continue;
           const ni = ny * this.W + nx;
           threatAt[ni] += edmg;
           if (e.cls === 'STANDARD') dangerMask[ni] = 1;
@@ -709,15 +730,18 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
     for (const e of view.enemies) enemyHpLeft.set(e.id, e.hp);
 
     const moveByDir = (r: Rover, d: number): boolean => {
-      if (r.stuck) return false;
+      if (r.stuck || d < 0 || d > 3) return false;
       const nx = r.x + DX[d];
       const ny = r.y + DY[d];
       if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) return false;
       const ri = r.y * this.W + r.x;
       const ni = ny * this.W + nx;
       if (this.tile[ni] === '#' || this.tile[ni] === 'H' || blockedMask[ni]) return false;
+      const pe = this.portalExit[ni];
+      if (pe >= 0 && blockedMask[pe]) return false;
       blockedMask[ri] = 0;
       blockedMask[ni] = 1;
+      if (pe >= 0) blockedMask[pe] = 1;
       acts.set(r.id, { kind: 'M', dir: d });
       acted.add(r.id);
       moved.add(r.id);
@@ -736,7 +760,10 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
         if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
         const ni = ny * this.W + nx;
         if (blockedMask[ni] || inTurret[ni] || this.tile[ni] === '#' || this.tile[ni] === 'H') continue;
-        const hd = homeDist[ni];
+        const pe = this.portalExit[ni];
+        if (pe >= 0 && (blockedMask[pe] || inTurret[pe])) continue;
+        const land = pe >= 0 ? pe : ni;
+        const hd = homeDist[land];
         if (hd < homeDist[ri] && hd < bestScore) {
           bestScore = hd;
           bestDir = d;
@@ -1030,7 +1057,7 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
       }
 
       const hereOre = this.ore[ri];
-      if (room > 0 && hereOre > 0 && (this.tile[ri] !== '~' || hereOre >= rate)) {
+      if (rate > 0 && room > 0 && hereOre > 0 && (this.tile[ri] !== '~' || hereOre >= rate)) {
         acts.set(r.id, { kind: 'X' });
         acted.add(r.id);
         continue;
@@ -1038,7 +1065,7 @@ export class ConquestHeuristicBot extends BaseBotMemory implements BotController
 
       if (r.stuck) continue;
 
-      if (room > 0 && oreCells.length > 0) {
+      if (rate > 0 && room > 0 && oreCells.length > 0) {
         const oreScores: Array<{ idx: number; score: number }> = [];
         for (const oi of oreCells) {
           if (blockedMask[oi] || reserved[oi] || (avoidD && avoidD[oi])) continue;
@@ -1265,6 +1292,7 @@ export class StarterPythonPlusBot extends BaseBotMemory implements BotController
       .filter((x) => (enemyHp.get(x.id) ?? 0) > 0)
       .sort((a, b) => (enemyHp.get(a.id) ?? a.hp) - (enemyHp.get(b.id) ?? b.hp))) {
       for (const r of reach(e)) {
+        if ((enemyHp.get(e.id) ?? 0) <= 0) break;
         if (r.cls === 'STANDARD') fire(r, e);
       }
     }
@@ -1439,10 +1467,22 @@ export class LegendBot extends BaseBotMemory implements BotController {
           }
         }
         const pe = this.portalExit[cur];
-        if (pe >= 0 && !inTurret[pe] && d + 1 < distArr[pe]) {
-          distArr[pe] = d + 1;
-          while (buckets.length <= d + 1) buckets.push([]);
-          buckets[d + 1].push(pe);
+        if (pe >= 0 && !inTurret[pe] && this.tile[pe] !== '#' && this.tile[pe] !== 'H') {
+          const px = pe % this.W;
+          const py = Math.trunc(pe / this.W);
+          for (let dir = 0; dir < 4; dir++) {
+            const sx = px + DX[dir];
+            const sy = py + DY[dir];
+            if (sx < 0 || sy < 0 || sx >= this.W || sy >= this.H) continue;
+            const si = sy * this.W + sx;
+            if (this.tile[si] === '#' || this.tile[si] === 'H' || inTurret[si]) continue;
+            const nd = d + 1;
+            if (nd < distArr[si]) {
+              distArr[si] = nd;
+              while (buckets.length <= nd) buckets.push([]);
+              buckets[nd].push(si);
+            }
+          }
         }
       }
     }
@@ -1476,30 +1516,25 @@ export class LegendBot extends BaseBotMemory implements BotController {
           const ni = ny * this.W + nx;
           const t = this.tile[ni];
           if (t === '#' || t === 'H' || blockedMask[ni] || inTurret[ni]) continue;
-          if (avoidDanger && avoidDanger[ni]) continue;
 
-          let stepCost = t === '~' ? 2 : 1;
-          if (t === '?') stepCost += 1;
-          if (!this.safe[ni] && t !== '~' && t !== 'P') stepCost += 1;
+          const pe = this.portalExit[ni];
+          if (pe >= 0 && (blockedMask[pe] || inTurret[pe])) continue;
+          const land = pe >= 0 ? pe : ni;
+          if (avoidDanger && avoidDanger[land]) continue;
+
+          const lt = this.tile[land];
+          let stepCost = lt === '~' ? 2 : 1;
+          if (lt === '?') stepCost += 1;
+          if (!this.safe[land] && lt !== '~' && lt !== 'P') stepCost += 1;
           if (softMask && softMask[ni]) stepCost += 3;
 
           const nd = d + stepCost;
           const fd = cur === startIdx ? dir : firstDir[cur];
-          if (nd < distArr[ni]) {
-            distArr[ni] = nd;
-            firstDir[ni] = fd;
+          if (nd < distArr[land]) {
+            distArr[land] = nd;
+            firstDir[land] = fd;
             while (buckets.length <= nd) buckets.push([]);
-            buckets[nd].push(ni);
-          }
-        }
-        const pe = this.portalExit[cur];
-        if (pe >= 0 && !blockedMask[pe] && !inTurret[pe] && (!avoidDanger || !avoidDanger[pe])) {
-          const nd = d + 1;
-          if (nd < distArr[pe]) {
-            distArr[pe] = nd;
-            firstDir[pe] = firstDir[cur];
-            while (buckets.length <= nd) buckets.push([]);
-            buckets[nd].push(pe);
+            buckets[nd].push(land);
           }
         }
       }
@@ -1508,6 +1543,10 @@ export class LegendBot extends BaseBotMemory implements BotController {
   }
 
   decide(view: BotPerception): TurnDecisions {
+    const turnStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const softBudgetMs = 175;
+    const pastBudget = () =>
+      (typeof performance !== 'undefined' ? performance.now() : Date.now()) - turnStartMs > softBudgetMs;
     this.syncPerception(view);
     const acts = new Map<number, RoverAction>();
     const cfg = view.config;
@@ -1543,16 +1582,13 @@ export class LegendBot extends BaseBotMemory implements BotController {
     const threatAt = new Int32Array(this.N);
     for (const e of view.enemies) {
       const edmg = this.atkDmg(view, e.cls, e.owner);
-      for (const [dx, dy] of [
-        [0, 0],
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nx = e.x + dx;
+      for (let dy = -atkRange; dy <= atkRange; dy++) {
         const ny = e.y + dy;
-        if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
+        if (ny < 0 || ny >= this.H) continue;
+        const remDx = atkRange - Math.abs(dy);
+        for (let dx = -remDx; dx <= remDx; dx++) {
+          const nx = e.x + dx;
+          if (nx < 0 || nx >= this.W) continue;
           const ni = ny * this.W + nx;
           threatAt[ni] += edmg;
           if (e.cls === 'STANDARD') dangerMask[ni] = 1;
@@ -1592,9 +1628,9 @@ export class LegendBot extends BaseBotMemory implements BotController {
     let farOre = 0;
     const oreDists: number[] = [];
     for (const oi of oreCells) {
-      totalOre += this.ore[oi];
       const hd = homeDist[oi];
       if (hd < INF) {
+        totalOre += this.ore[oi];
         oreDists.push(hd);
         if (hd >= 10) farOre += this.ore[oi];
       }
@@ -1622,7 +1658,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
         counts.STANDARD * ((cfg.up_mine * getClassStats(cfg, 'STANDARD').mine) / 100) +
         counts.SCOUT * ((cfg.up_mine * getClassStats(cfg, 'SCOUT').mine) / 100);
       const estGain = rem * 0.38 * mineBonus;
-      if ((counts.MINER + counts.STANDARD >= 3 || drillLv >= 1) && bank >= upCost) {
+      if ((counts.MINER + counts.STANDARD >= 4 || drillLv >= 1) && bank >= upCost) {
         if (estGain > upCost * 1.4 && (totalOre > upCost * 1.6 || rem > 100)) {
           chosenUpgrade = 'DRILL';
         }
@@ -1691,7 +1727,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
       view.myRovers.some((r) => r.x === hx && r.y === hy) || view.enemies.some((e) => e.x === hx && e.y === hy);
     const queuedNearHome = view.myRovers.filter((r) => {
       const hd = homeDist[r.y * this.W + r.x];
-      return r.cargo > 0 && hd > 1 && hd <= 7;
+      return r.cargo > 0 && manhattan(r.x, r.y, hx, hy) > dr && hd <= 7;
     }).length;
 
     if (!spawnBlocked && nRovers < cfg.max_rovers && queuedNearHome < 6) {
@@ -1772,15 +1808,18 @@ export class LegendBot extends BaseBotMemory implements BotController {
     const coinReserved = new Uint8Array(this.N);
 
     const moveByDir = (r: Rover, d: number): boolean => {
-      if (r.stuck) return false;
+      if (r.stuck || d < 0 || d > 3) return false;
       const nx = r.x + DX[d];
       const ny = r.y + DY[d];
       if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) return false;
       const ri = r.y * this.W + r.x;
       const ni = ny * this.W + nx;
       if (this.tile[ni] === '#' || this.tile[ni] === 'H' || blockedMask[ni]) return false;
+      const pe = this.portalExit[ni];
+      if (pe >= 0 && blockedMask[pe]) return false;
       blockedMask[ri] = 0;
       blockedMask[ni] = 1;
+      if (pe >= 0) blockedMask[pe] = 1;
       acts.set(r.id, { kind: 'M', dir: d });
       acted.add(r.id);
       moved.add(r.id);
@@ -1799,13 +1838,17 @@ export class LegendBot extends BaseBotMemory implements BotController {
         if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
         const ni = ny * this.W + nx;
         if (blockedMask[ni] || inTurret[ni] || this.tile[ni] === '#' || this.tile[ni] === 'H') continue;
-        const hd = homeDist[ni];
+        const pe = this.portalExit[ni];
+        if (pe >= 0 && (blockedMask[pe] || inTurret[pe])) continue;
+        const land = pe >= 0 ? pe : ni;
+        const hd = homeDist[land];
         if (hd < homeDist[ri] && hd < bestScore) {
           bestScore = hd;
           bestDir = d;
         }
       }
       if (bestDir >= 0) return moveByDir(r, bestDir);
+      if (pastBudget()) return false;
 
       const pf = field ?? this.pathField(ri, blockedMask, inTurret, null, null);
       let bestTarget = -1;
@@ -1890,6 +1933,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
       .filter((x) => (enemyHpLeft.get(x.id) ?? 0) > 0)
       .sort((a, b) => (enemyHpLeft.get(a.id) ?? a.hp) - (enemyHpLeft.get(b.id) ?? b.hp))) {
       for (const r of reach(e)) {
+        if ((enemyHpLeft.get(e.id) ?? 0) <= 0) break;
         const retaliation = this.atkDmg(view, e.cls, e.owner);
         const finishes = (enemyHpLeft.get(e.id) ?? 0) <= this.atkDmg(view, r.cls, view.me);
         const healthyEnough = r.hp > retaliation * 2 || finishes;
@@ -1906,7 +1950,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
     for (const r of endgameRovers) {
       if (acted.has(r.id) || r.cargo <= 0) continue;
       const hd = homeDist[r.y * this.W + r.x];
-      if (hd < INF && Math.trunc((hd * 6) / 5) + 3 >= rem) {
+      if (hd < INF && Math.trunc((hd * 5) / 4) + 3 >= rem) {
         goHome(r);
       }
     }
@@ -1959,6 +2003,14 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
 
       if (r.stuck) continue;
+      if (pastBudget()) {
+        if (r.cargo > 0 && goHome(r)) continue;
+        if (room > 0 && this.ore[r.y * this.W + r.x] > 0) {
+          acts.set(r.id, { kind: 'X' });
+          acted.add(r.id);
+        }
+        continue;
+      }
       const ri = r.y * this.W + r.x;
       const pf = this.pathField(ri, blockedMask, inTurret, dangerMask, null);
       if (room > 0 && coinCells.length > 0) {
@@ -1999,6 +2051,10 @@ export class LegendBot extends BaseBotMemory implements BotController {
         continue;
       }
       if (r.stuck) continue;
+      if (pastBudget()) {
+        if (r.cargo > 0) goHome(r);
+        continue;
+      }
       const ri = r.y * this.W + r.x;
       const pf = this.pathField(ri, blockedMask, inTurret, dangerMask, null);
 
@@ -2102,6 +2158,14 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
 
       const avoidD = r.cls !== 'STANDARD' ? dangerMask : null;
+      if (pastBudget()) {
+        if (!r.stuck && r.cargo > 0 && goHome(r)) continue;
+        if (rate > 0 && room > 0 && this.ore[ri] > 0) {
+          acts.set(r.id, { kind: 'X' });
+          acted.add(r.id);
+        }
+        continue;
+      }
       const pf = this.pathField(ri, blockedMask, inTurret, avoidD, null);
 
       if (!r.stuck && room > 0 && coinCells.length > 0) {
@@ -2112,7 +2176,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
 
       const hereOre = this.ore[ri];
-      if (room > 0 && hereOre > 0 && (this.tile[ri] !== '~' || hereOre >= rate)) {
+      if (rate > 0 && room > 0 && hereOre > 0 && (this.tile[ri] !== '~' || hereOre >= rate)) {
         acts.set(r.id, { kind: 'X' });
         acted.add(r.id);
         continue;
@@ -2120,7 +2184,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
 
       if (r.stuck) continue;
 
-      if (room > 0 && oreCells.length > 0) {
+      if (rate > 0 && room > 0 && oreCells.length > 0) {
         const oreScores: Array<{ idx: number; score: number }> = [];
         for (const oi of oreCells) {
           if (blockedMask[oi] || (avoidD && avoidD[oi])) continue;
@@ -2136,13 +2200,12 @@ export class LegendBot extends BaseBotMemory implements BotController {
 
       if (r.cargo > 0 && goHome(r, pf)) continue;
 
-      // Active STANDARD interception / raid when enemies carry cargo or pose threat
-      if (r.cls === 'STANDARD' && view.enemies.length > 0) {
+      // Active STANDARD interception for loaded or nearby threats before general exploration
+      if (r.cls === 'STANDARD' && view.enemies.length > 0 && r.hp >= r.maxHp * 0.35) {
         const huntScores: Array<{ idx: number; score: number }> = [];
         for (const e of view.enemies) {
           if (inTurret[e.y * this.W + e.x]) continue;
-          if (r.hp < r.maxHp * 0.35) continue;
-          if (e.cargo < 15 && manhattan(e.x, e.y, hx, hy) > 12 && r.hp < r.maxHp * 0.6) continue;
+          if (e.cargo < 15 && manhattan(e.x, e.y, hx, hy) > 12) continue;
           for (let d = 0; d < 4; d++) {
             const nx = e.x + DX[d];
             const ny = e.y + DY[d];
@@ -2162,6 +2225,25 @@ export class LegendBot extends BaseBotMemory implements BotController {
           .filter((f) => !blockedMask[f.idx] && (!avoidD || !avoidD[f.idx]))
           .map((f) => ({ idx: f.idx, score: 28 + f.unk * 9 - f.cd * 0.45 }));
         if (pickFromScores(r, expScores, pf)) continue;
+      }
+
+      if (r.cls === 'STANDARD' && view.enemies.length > 0 && r.hp >= r.maxHp * 0.35) {
+        const huntScores: Array<{ idx: number; score: number }> = [];
+        for (const e of view.enemies) {
+          if (inTurret[e.y * this.W + e.x]) continue;
+          if (r.hp < r.maxHp * 0.6 && e.cargo < 15 && manhattan(e.x, e.y, hx, hy) > 12) continue;
+          for (let d = 0; d < 4; d++) {
+            const nx = e.x + DX[d];
+            const ny = e.y + DY[d];
+            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
+              const ni = ny * this.W + nx;
+              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
+                huntScores.push({ idx: ni, score: 80 + e.cargo * 2 });
+              }
+            }
+          }
+        }
+        if (huntScores.length > 0 && pickFromScores(r, huntScores, pf)) continue;
       }
     }
 
@@ -2185,31 +2267,94 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
     }
 
-    const emptyMask = new Uint8Array(this.N);
+    const enemyOnlyMask = new Uint8Array(this.N);
+    for (const e of view.enemies) enemyOnlyMask[e.y * this.W + e.x] = 1;
+    const posToStationary = new Map<number, Rover>();
     for (const r of view.myRovers) {
-      if (acted.has(r.id) || r.stuck || r.cargo < Math.trunc(this.cargoCap(view, r.cls) * 0.8)) continue;
+      if (!moved.has(r.id)) posToStationary.set(r.y * this.W + r.x, r);
+    }
+
+    const desired = new Map<number, { r: Rover; dir: number; ni: number }>();
+    for (const r of view.myRovers) {
+      if (acted.has(r.id) || r.stuck || pastBudget()) continue;
       const ri = r.y * this.W + r.x;
-      const pf = this.pathField(ri, emptyMask, inTurret, null, softFriend);
-      let bestTarget = -1;
-      let bestD = INF;
-      for (let dy = -dr; dy <= dr; dy++) {
-        const ny = hy + dy;
-        if (ny < 0 || ny >= this.H) continue;
-        for (let dx = -dr; dx <= dr; dx++) {
-          const nx = hx + dx;
-          if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= dr) {
-            const ci = ny * this.W + nx;
-            if (pf.distArr[ci] < bestD && pf.firstDir[ci] >= 0) {
-              bestD = pf.distArr[ci];
-              bestTarget = ci;
+      const cap = this.cargoCap(view, r.cls);
+      if (r.cargo >= Math.trunc(cap * 0.8)) {
+        const pf = this.pathField(ri, enemyOnlyMask, inTurret, null, softFriend);
+        let bestTarget = -1;
+        let bestD = INF;
+        for (let dy = -dr; dy <= dr; dy++) {
+          const ny = hy + dy;
+          if (ny < 0 || ny >= this.H) continue;
+          for (let dx = -dr; dx <= dr; dx++) {
+            const nx = hx + dx;
+            if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= dr) {
+              const ci = ny * this.W + nx;
+              if (pf.distArr[ci] < bestD && pf.firstDir[ci] >= 0) {
+                bestD = pf.distArr[ci];
+                bestTarget = ci;
+              }
             }
           }
         }
+        if (bestTarget >= 0) {
+          const dir = pf.firstDir[bestTarget];
+          const ni = (r.y + DY[dir]) * this.W + (r.x + DX[dir]);
+          if (!blockedMask[ni]) {
+            moveByDir(r, dir);
+          } else {
+            desired.set(r.id, { r, dir, ni });
+          }
+        }
       }
-      if (bestTarget >= 0) {
-        const dir = pf.firstDir[bestTarget];
-        const ni = (r.y + DY[dir]) * this.W + (r.x + DX[dir]);
-        if (!blockedMask[ni]) moveByDir(r, dir);
+    }
+
+    // Rotate 3+ rover cycles synchronously around congested corridors/vaults
+    const visitedCyc = new Set<number>();
+    for (const startId of desired.keys()) {
+      if (visitedCyc.has(startId) || acted.has(startId)) continue;
+      const chain: number[] = [];
+      const inChain = new Map<number, number>();
+      let curId: number | undefined = startId;
+      while (curId !== undefined && desired.has(curId) && !acted.has(curId) && !visitedCyc.has(curId)) {
+        const seenAt = inChain.get(curId);
+        if (seenAt !== undefined) {
+          const cyc = chain.slice(seenAt);
+          if (cyc.length >= 3) {
+            for (const cid of cyc) {
+              const entry = desired.get(cid)!;
+              blockedMask[entry.r.y * this.W + entry.r.x] = 0;
+              acts.set(entry.r.id, { kind: 'M', dir: entry.dir });
+              acted.add(entry.r.id);
+              moved.add(entry.r.id);
+            }
+            for (const cid of cyc) {
+              const entry = desired.get(cid)!;
+              blockedMask[entry.ni] = 1;
+            }
+          }
+          break;
+        }
+        inChain.set(curId, chain.length);
+        chain.push(curId);
+        const nextRover = posToStationary.get(desired.get(curId)!.ni);
+        curId = nextRover?.id;
+      }
+      for (const cid of chain) visitedCyc.add(cid);
+    }
+
+    // Keep own vault tile free for spawning when possible
+    const vaultBlocker: Rover | undefined = view.myRovers.find((r: Rover) => r.y * this.W + r.x === homeIdx);
+    if (vaultBlocker && !acted.has(vaultBlocker.id) && !vaultBlocker.stuck) {
+      for (let d = 0; d < 4; d++) {
+        const nx: number = vaultBlocker.x + DX[d];
+        const ny: number = vaultBlocker.y + DY[d];
+        if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
+        const ni: number = ny * this.W + nx;
+        if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
+          moveByDir(vaultBlocker, d);
+          break;
+        }
       }
     }
 

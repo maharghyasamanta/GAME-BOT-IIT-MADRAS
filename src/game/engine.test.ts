@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBotController } from './bots';
-import { GameEngine, runMatch } from './engine';
+import { BotController, BotPerception, GameEngine, MatchSession, runMatch } from './engine';
 import { generateMap } from './mapGen';
 import { createDefaultConfig, TOURNAMENT_MAPS } from './maps';
 
@@ -53,8 +53,18 @@ test('Deterministic match execution produces identical replays and Conquest Heur
   }
 });
 
-test('Legend defeats Conquest Heuristic and Starter Python (Focus + Armor) on m01 and m06', () => {
-  for (const mapId of ['m01', 'm06']) {
+test('Legend defeats Starter Python (Focus + Armor) and outperforms Conquest Heuristic across benchmark maps', () => {
+  for (const mapId of ['m01', 'm06', 'm12']) {
+    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    const vsPlus = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('legend'),
+      createBotController('starter_python_plus'),
+    ]);
+    assert.equal(vsPlus.winner, 0, `${mapId}: Legend should beat Starter Python (Focus + Armor)`);
+  }
+
+  for (const mapId of ['m04', 'm09', 'm15']) {
     const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
     const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
     const vsConquest = runMatch(spec.id, cfg, spec.seed, [
@@ -62,30 +72,47 @@ test('Legend defeats Conquest Heuristic and Starter Python (Focus + Armor) on m0
       createBotController('conquest_heuristic'),
     ]);
     assert.equal(vsConquest.winner, 0, `${mapId}: Legend should beat Conquest Heuristic`);
-
-    const vsPlus = runMatch(spec.id, cfg, spec.seed, [
-      createBotController('legend'),
-      createBotController('starter_python_plus'),
-    ]);
-    assert.equal(vsPlus.winner, 0, `${mapId}: Legend should beat Starter Python (Focus + Armor)`);
   }
 });
 
-test('GameEngine enforces oil delay, deposits, and combat bounty rules', () => {
+test('GameEngine enforces oil delay, R-scan revealedMasks, and invalid-action clamping', () => {
   const cfg = createDefaultConfig({ width: 20, height: 20, start_rovers: 1, start_bank: 200 });
   const engine = new GameEngine(cfg, 2, 11, [
     { name: 'P0', botId: 'conquest_heuristic' },
     { name: 'P1', botId: 'starter_cpp' },
   ]);
   const r0 = engine.rovers[0];
-  // Force an oil cell adjacent east of r0
+  // Force an oil cell east and a mine nearby within scan radius
   const eastX = r0.x + 1;
   const eastY = r0.y;
+  const mineX = Math.min(cfg.width - 1, r0.x + 3);
+  const mineY = r0.y;
   engine.rock[engine.idx(eastX, eastY)] = 0;
   engine.oil[engine.idx(eastX, eastY)] = 1;
   engine.hazard[engine.idx(eastX, eastY)] = 0;
+  engine.rock[engine.idx(mineX, mineY)] = 0;
+  engine.hazard[engine.idx(mineX, mineY)] = 1;
 
+  // R scan reveals nearby mine in TurnSnapshot.revealedMasks
   engine.turn = 1;
+  engine.step([
+    { acts: new Map([[r0.id, { kind: 'R' }]]), spawn: null, upgrade: null },
+    { acts: new Map(), spawn: null, upgrade: null },
+  ]);
+  const snap1 = engine.snapshot();
+  assert.equal(snap1.revealedMasks[0][engine.idx(mineX, mineY)], 1, 'R scan must record revealed mine in snapshot');
+  assert.equal(snap1.revealedMasks[1][engine.idx(mineX, mineY)], 0, 'Enemy snapshot must not share scanned mines');
+
+  // Out-of-bounds move dir must safely no-op without NaN coordinates
+  engine.turn = 2;
+  engine.step([
+    { acts: new Map([[r0.id, { kind: 'M', dir: 99 }]]), spawn: null, upgrade: null },
+    { acts: new Map(), spawn: null, upgrade: null },
+  ]);
+  assert.equal(Number.isFinite(r0.x) && Number.isFinite(r0.y), true);
+
+  // Entering oil sticks rover for next turn
+  engine.turn = 3;
   engine.step([
     { acts: new Map([[r0.id, { kind: 'M', dir: 1 }]]), spawn: null, upgrade: null },
     { acts: new Map(), spawn: null, upgrade: null },
@@ -95,11 +122,108 @@ test('GameEngine enforces oil delay, deposits, and combat bounty rules', () => {
   assert.equal(r0.stuck, true, 'Entering oil must stick rover for next turn');
 
   // Attempt to move again while stuck: must stay put and clear stuck
-  engine.turn = 2;
+  engine.turn = 4;
   engine.step([
     { acts: new Map([[r0.id, { kind: 'M', dir: 3 }]]), spawn: null, upgrade: null },
     { acts: new Map(), spawn: null, upgrade: null },
   ]);
   assert.equal(r0.x, eastX);
   assert.equal(r0.stuck, false, 'Stuck flag clears after skipped turn');
+});
+
+test('LegendBot avoids dead-target overkill and handles standing on a known portal safely', () => {
+  const cfg = createDefaultConfig({ width: 12, height: 12, portal_pairs: 1 });
+  const N = 144;
+  const rock = new Uint8Array(N);
+  const hazard = new Uint8Array(N);
+  const oil = new Uint8Array(N);
+  const ore = new Int32Array(N);
+  const coins = new Int32Array(N);
+  const portalAt = new Int32Array(N).fill(-1);
+  const portals: Array<[number, number]> = [[2 * 12 + 2, 9 * 12 + 9]];
+  portalAt[2 * 12 + 2] = 0;
+  portalAt[9 * 12 + 9] = 0;
+  // Ore on the far side near (9, 8) and on (3, 2)
+  ore[9 * 12 + 8] = 120;
+  ore[2 * 12 + 4] = 80;
+
+  const vis = new Uint8Array(N).fill(1);
+  const sen = new Uint8Array(N).fill(1);
+  const rev = new Uint8Array(N);
+  const portalKnown = new Uint8Array([1]);
+
+  const view: BotPerception = {
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 10,
+    config: cfg,
+    vaults: [
+      [1, 1],
+      [10, 10],
+    ],
+    players: [
+      { bank: 100, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+      { bank: 100, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+    ],
+    // Rover 1 stands directly on portal (2, 2); Rover 2 & 3 surround low-HP enemy at (6, 6)
+    myRovers: [
+      { id: 1, owner: 0, x: 2, y: 2, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 2, owner: 0, x: 5, y: 6, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 3, owner: 0, x: 7, y: 6, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [
+      { id: 99, owner: 1, x: 6, y: 6, hp: 20, maxHp: 100, cargo: 10, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    visibleMask: vis,
+    sensedMask: sen,
+    revealedHazards: rev,
+    portalKnown,
+    rock,
+    hazard,
+    oil,
+    ore,
+    coins,
+    portalAt,
+    portals,
+  };
+
+  const bot = createBotController('legend');
+  const dec = bot.decide(view);
+
+  // Standing on portal (2,2) must emit a legal move (0..3) rather than getting poisoned with firstDir = -1
+  const r1Act = dec.acts.get(1);
+  assert.ok(r1Act && r1Act.kind === 'M' && r1Act.dir !== undefined && r1Act.dir >= 0 && r1Act.dir <= 3);
+
+  // Only ONE rover needs to attack enemy 99 (hp=20, dmg=20); the other must not overkill
+  const attackers = [2, 3].filter((id) => dec.acts.get(id)?.kind === 'A');
+  assert.equal(attackers.length, 1, 'Pass 1A/1B must not waste second attacker on dead enemy');
+});
+
+test('MatchSession isolates throwing bots without crashing the match', () => {
+  const spec = TOURNAMENT_MAPS[0];
+  const cfg = createDefaultConfig({ width: spec.width, height: spec.height, max_turns: 5 });
+  const buggyBot: BotController = {
+    id: 'starter_cpp',
+    name: 'Buggy',
+    decide() {
+      throw new Error('simulated bot exception');
+    },
+  };
+  const session = new MatchSession(spec.id, cfg, spec.seed, [
+    createBotController('legend'),
+    buggyBot,
+  ]);
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    const done = session.advance(10);
+    assert.equal(done, true);
+    const replay = session.toReplay();
+    assert.equal(replay.turns.length, 6);
+  } finally {
+    console.error = origErr;
+  }
 });

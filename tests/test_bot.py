@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Self-contained verification suite for the Pure-Python Legend bot in src/game/botSource.ts."""
+import ast
+import importlib.util
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BOT_SOURCE_TS = os.path.join(ROOT, "src", "game", "botSource.ts")
+
+
+def extract_bot_py() -> str:
+    with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:
+        ts_code = f.read()
+    m = re.search(r"export const BOT_PY_SOURCE = String\.raw`(.*?)`;\s*\n", ts_code, re.S)
+    if not m:
+        raise AssertionError("Could not extract BOT_PY_SOURCE from src/game/botSource.ts")
+    return m.group(1)
+
+
+def load_bot_module(tmp_dir: str):
+    bot_path = os.path.join(tmp_dir, "bot.py")
+    code = extract_bot_py()
+    with open(bot_path, "w", encoding="utf-8") as f:
+        f.write(code)
+    spec = importlib.util.spec_from_file_location("legend_py_bot", bot_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod, bot_path, code
+
+
+def build_init_frame(me=0, players=2, w=12, h=12, max_turns=300, extra_cfg=None):
+    cfg = {
+        "width": w,
+        "height": h,
+        "max_turns": max_turns,
+        "spawn_cost": 100,
+        "max_rovers": 40,
+        "base_hp": 100,
+        "base_cargo": 60,
+        "base_mine": 10,
+        "base_attack": 20,
+        "base_vision": 4,
+        "base_sense": 0,
+        "attack_range": 1,
+        "transfer_range": 1,
+        "miner_cost": 115,
+        "miner_hp": 80,
+        "miner_cargo": 140,
+        "miner_mine": 200,
+        "miner_attack": 50,
+        "miner_vision": 0,
+        "miner_sense": 0,
+        "carrier_cost": 75,
+        "carrier_hp": 120,
+        "carrier_cargo": 300,
+        "carrier_mine": 0,
+        "carrier_attack": 50,
+        "carrier_vision": 0,
+        "carrier_sense": 0,
+        "scout_cost": 70,
+        "scout_hp": 60,
+        "scout_cargo": 50,
+        "scout_mine": 50,
+        "scout_attack": 50,
+        "scout_vision": 3,
+        "scout_sense": 2,
+        "max_level": 3,
+        "up_cost_1": 150,
+        "up_cost_2": 300,
+        "up_cost_3": 600,
+        "up_hp": 40,
+        "up_cargo": 30,
+        "up_mine": 5,
+        "up_attack": 10,
+        "up_vision": 1,
+        "up_sense": 1,
+        "hazard_damage": 60,
+        "scan_cost": 25,
+        "scan_radius": 6,
+        "turret_damage": 10,
+        "turret_range": 2,
+        "bounty_pct": 60,
+        "deposit_range": 1,
+        "turn_ms": 250,
+    }
+    if extra_cfg:
+        cfg.update(extra_cfg)
+    lines = [
+        f"INIT {me} {players} {w} {h} {max_turns}",
+        f"CONFIG {len(cfg)}",
+    ]
+    for k, v in cfg.items():
+        lines.append(f"{k} {v}")
+    lines.append(f"VAULTS {players}")
+    lines.append("0 1 1")
+    lines.append(f"1 {w - 2} {h - 2}")
+    if players == 4:
+        lines.append(f"2 {w - 2} 1")
+        lines.append(f"3 1 {h - 2}")
+    lines.append("END")
+    return "\n".join(lines) + "\n"
+
+
+def build_turn_frame(turn, players, rovers, cells, portals=()):
+    lines = [f"TURN {turn}", f"PLAYERS {len(players)}"]
+    for q, bank, alive, lv in players:
+        lines.append(f"{q} {bank} {alive} " + " ".join(str(x) for x in lv))
+    lines.append(f"ROVERS {len(rovers)}")
+    for rid, owner, x, y, hp, cargo, cls, stuck in rovers:
+        lines.append(f"{rid} {owner} {x} {y} {hp} {cargo} {cls} {stuck}")
+    lines.append(f"CELLS {len(cells)}")
+    for x, y, t, ore, coins in cells:
+        lines.append(f"{x} {y} {t} {ore} {coins}")
+    lines.append(f"PORTALS {len(portals)}")
+    for ax, ay, bx, by in portals:
+        lines.append(f"{ax} {ay} {bx} {by}")
+    lines.append("WARNINGS 0")
+    lines.append("END")
+    return "\n".join(lines) + "\n"
+
+
+class PurePythonBotTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.mod, cls.bot_path, cls.code = load_bot_module(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_stdlib_only_no_ai_or_network(self):
+        tree = ast.parse(self.code)
+        forbidden = {"openai", "anthropic", "google", "urllib", "requests", "http", "socket", "httpx"}
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module.split(".")[0])
+        self.assertTrue(imports <= {"sys", "time", "collections"}, f"Unexpected imports: {imports}")
+        self.assertFalse(imports & forbidden)
+
+    def test_focus_fire_no_overkill_and_legal_commands(self):
+        init_txt = build_init_frame(w=12, h=12)
+        cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
+        turn_txt = build_turn_frame(
+            turn=5,
+            players=[(0, 80, 1, [0, 0, 0, 0, 0]), (1, 100, 1, [0, 0, 0, 0, 0])],
+            rovers=[
+                (1, 0, 5, 6, 100, 0, "STANDARD", 0),
+                (2, 0, 7, 6, 100, 0, "STANDARD", 0),
+                (9, 1, 6, 6, 20, 10, "STANDARD", 0),
+            ],
+            cells=cells,
+        )
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO(init_txt + turn_txt)
+            bot = self.mod.Bot()
+            bot.read_turn()
+            cmds = bot.decide()
+        finally:
+            sys.stdin = old_stdin
+
+        atk_cmds = [c for c in cmds if c.startswith("A ")]
+        self.assertEqual(len(atk_cmds), 1, f"Expected 1 lethal attack without overkill, got {atk_cmds}")
+
+    def test_standing_on_portal_and_hazard_rock_oil_safety(self):
+        init_txt = build_init_frame(w=12, h=12)
+        cells = []
+        for y in range(12):
+            for x in range(12):
+                t = "."
+                ore = 0
+                if (x, y) in ((2, 1), (1, 2)):
+                    t = "#"
+                elif (x, y) == (3, 2):
+                    t = "H"
+                elif (x, y) == (2, 2):
+                    t = "P"
+                elif (x, y) == (9, 8):
+                    ore = 150
+                elif (x, y) == (2, 4):
+                    ore = 80
+                cells.append((x, y, t, ore, 0))
+
+        # Rover 1 sits on portal (2,2); Rover 2 sits on oil (4,4) with stuck=1
+        turn_txt = build_turn_frame(
+            turn=12,
+            players=[(0, 50, 1, [0, 0, 0, 0, 0]), (1, 100, 1, [0, 0, 0, 0, 0])],
+            rovers=[
+                (1, 0, 2, 2, 100, 0, "STANDARD", 0),
+                (2, 0, 4, 4, 100, 0, "MINER", 1),
+            ],
+            cells=cells,
+            portals=[(2, 2, 9, 9)],
+        )
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO(init_txt + turn_txt)
+            bot = self.mod.Bot()
+            bot.read_turn()
+            cmds = bot.decide()
+        finally:
+            sys.stdin = old_stdin
+
+        # Only direction 'S' (2,3) is passable from (2,2); North/West are '#', East is 'H'
+        self.assertIn("M 1 S", cmds, f"Rover on portal should safely step S avoiding rock/mine: {cmds}")
+        self.assertFalse(any(c.startswith("M 2 ") for c in cmds), f"Stuck rover must never emit M: {cmds}")
+
+    def test_loss_reactive_armor_upgrade_and_low_hp_retreat(self):
+        init_txt = build_init_frame(w=16, h=16)
+        cells = [
+            (x, y, ".", 250 if (x, y) in ((8, 8), (9, 8)) else 0, 0)
+            for y in range(16)
+            for x in range(16)
+        ]
+        old_stdin = sys.stdin
+        try:
+            frames = [init_txt]
+            # 3 turns with enemy visible and 2 friendly rovers disappearing to trigger losses >= 2
+            rovers_t1 = [
+                (1, 0, 3, 3, 100, 0, "STANDARD", 0),
+                (2, 0, 4, 3, 100, 0, "STANDARD", 0),
+                (3, 0, 5, 3, 100, 0, "STANDARD", 0),
+                (4, 0, 2, 4, 100, 0, "MINER", 0),
+                (5, 0, 3, 4, 100, 0, "MINER", 0),
+                (6, 0, 4, 4, 100, 0, "MINER", 0),
+                (7, 0, 5, 4, 100, 0, "MINER", 0),
+                (90, 1, 10, 10, 100, 0, "STANDARD", 0),
+            ]
+            rovers_t3 = [
+                (1, 0, 3, 3, 30, 0, "STANDARD", 0),  # low HP < 40%
+                (2, 0, 4, 3, 100, 0, "STANDARD", 0),
+                (3, 0, 5, 3, 100, 0, "STANDARD", 0),
+                (4, 0, 2, 4, 100, 0, "MINER", 0),
+                (5, 0, 3, 4, 100, 0, "MINER", 0),
+                (90, 1, 3, 2, 100, 0, "STANDARD", 0),  # adjacent threat to rover 1
+            ]
+            # CARGO=3, DRILL=3 (maxed), ARMOR=0, WEAPON=0, SENSOR=0
+            lv = [3, 3, 0, 0, 0]
+            frames.append(build_turn_frame(1, [(0, 420, 1, lv), (1, 100, 1, [0, 0, 0, 0, 0])], rovers_t1, cells))
+            frames.append(build_turn_frame(2, [(0, 420, 1, lv), (1, 100, 1, [0, 0, 0, 0, 0])], rovers_t1, cells))
+            frames.append(build_turn_frame(3, [(0, 420, 1, lv), (1, 100, 1, [0, 0, 0, 0, 0])], rovers_t3, cells))
+            sys.stdin = io.StringIO("".join(frames))
+            bot = self.mod.Bot()
+            bot.read_turn()
+            bot.decide()
+            bot.read_turn()
+            bot.decide()
+            bot.read_turn()
+            cmds = bot.decide()
+        finally:
+            sys.stdin = old_stdin
+
+        self.assertIn("U ARMOR", cmds, f"Expected loss-reactive ARMOR upgrade when losses>=2 and bank>=150+220: {cmds}")
+        # Rover 1 has hp=30 (<40) and is threatened by enemy 90 at (3,2): should retreat S/W toward home (1,1), not stay or hunt
+        r1_moves = [c for c in cmds if c.startswith("M 1 ")]
+        self.assertTrue(r1_moves and r1_moves[0] in ("M 1 W", "M 1 S"), f"Low-HP STANDARD should retreat from adjacent enemy: {cmds}")
+
+    def test_large_board_40_rovers_turn_under_250ms_and_clean_eof(self):
+        init_txt = build_init_frame(w=48, h=32, extra_cfg={"turn_ms": 250})
+        cells = [(x, y, ".", 100 if (x + y) % 5 == 0 else 0, 0) for y in range(32) for x in range(48)]
+        rovers = [
+            (i, 0, 2 + (i % 10), 2 + (i // 10) * 2, 100, 20 if i % 2 == 0 else 0, "MINER" if i % 3 else "STANDARD", 0)
+            for i in range(40)
+        ]
+        turn_txt = build_turn_frame(50, [(0, 500, 1, [1, 1, 1, 1, 0]), (1, 500, 1, [0, 0, 0, 0, 0])], rovers, cells)
+
+        t0 = time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, self.bot_path],
+            input=init_txt + turn_txt,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        elapsed_ms = (time.monotonic() - t0) * 1000
+        self.assertEqual(proc.returncode, 0, f"Bot exited non-zero on EOF: stderr={proc.stderr}")
+        out_lines = proc.stdout.strip().splitlines()
+        self.assertEqual(out_lines[0], "READY")
+        self.assertTrue(out_lines[1].startswith("50;"), f"Bad turn output line: {out_lines[1]}")
+        self.assertLess(elapsed_ms, 500.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -62,13 +62,16 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const syncSize = (w: number, h: number) => {
+      if (w > 40 && h > 40) {
+        setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
+    };
+    const rect = el.getBoundingClientRect();
+    syncSize(Math.floor(rect.width), Math.floor(rect.height));
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const w = Math.floor(entry.contentRect.width);
-        const h = Math.floor(entry.contentRect.height);
-        if (w > 40 && h > 40) {
-          setSize({ width: w, height: h });
-        }
+        syncSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height));
       }
     });
     ro.observe(el);
@@ -79,9 +82,12 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     const idx = gy * map.width + gx;
     const visMask = layers.perspective >= 0 ? snapshot.visibleMasks[layers.perspective] : null;
     const senMask = layers.perspective >= 0 ? snapshot.sensedMasks[layers.perspective] : null;
+    const revMask = layers.perspective >= 0 ? snapshot.revealedMasks?.[layers.perspective] : null;
     const visible = visMask ? visMask[idx] === 1 : true;
     const vaultOwner = map.sites.findIndex(([vx, vy]) => vx === gx && vy === gy);
-    const hasMine = snapshot.hazard[idx] === 1 && (layers.perspective < 0 || (senMask ? senMask[idx] === 1 : false));
+    const hasMine =
+      snapshot.hazard[idx] === 1 &&
+      (layers.perspective < 0 || (senMask ? senMask[idx] === 1 : false) || (revMask ? revMask[idx] === 1 : false));
 
     let terrain: InspectedTile['terrain'] = 'OPEN';
     if (map.rock[idx]) terrain = 'ROCK';
@@ -144,6 +150,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
     const visMask = layers.perspective >= 0 ? snapshot.visibleMasks[layers.perspective] : null;
     const senMask = layers.perspective >= 0 ? snapshot.sensedMasks[layers.perspective] : null;
+    const revMask = layers.perspective >= 0 ? snapshot.revealedMasks?.[layers.perspective] : null;
 
     // Base floor
     ctx.fillStyle = '#0f172a';
@@ -211,7 +218,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 
         // Concealed mines
         if (layers.showMines && snapshot.hazard[i]) {
-          const showMine = layers.perspective < 0 || (senMask && senMask[i] === 1);
+          const showMine =
+            layers.perspective < 0 || (senMask && senMask[i] === 1) || (revMask && revMask[i] === 1);
           if (showMine) {
             const cx = px + cell / 2;
             const cy = py + cell / 2;

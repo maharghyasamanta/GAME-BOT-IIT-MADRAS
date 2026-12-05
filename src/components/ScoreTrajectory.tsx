@@ -37,7 +37,8 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
   const toY = (bank: number) => padT + plotH - (bank / yMax) * plotH;
 
   const numPlayers = turns[0].players.length;
-  const playheadX = toX(currentTurnIdx);
+  const safeTurnIdx = Math.min(Math.max(0, currentTurnIdx), turns.length - 1);
+  const playheadX = toX(safeTurnIdx);
 
   return (
     <div className="bg-white border border-slate-200 rounded-md p-3">
@@ -80,7 +81,7 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
             .map((t, idx) => `${toX(idx).toFixed(1)},${toY(t.players[p].bank).toFixed(1)}`)
             .join(' ');
           const color = TEAM_COLORS[p % TEAM_COLORS.length].fill;
-          const curBank = turns[currentTurnIdx]?.players[p]?.bank ?? 0;
+          const curBank = turns[safeTurnIdx]?.players[p]?.bank ?? 0;
           return (
             <g key={p}>
               <polyline fill="none" stroke={color} strokeWidth="1.75" points={pts} />

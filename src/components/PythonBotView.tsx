@@ -52,13 +52,13 @@ export const PythonBotView: React.FC = () => {
             <div className="border border-slate-100 rounded p-2">
               <div className="text-xs text-slate-500">vs Starter C++</div>
               <div className="text-sm font-mono font-semibold text-emerald-700 tabular-nums">
-                20 / 20
+                19 / 20
               </div>
             </div>
             <div className="border border-slate-100 rounded p-2">
               <div className="text-xs text-slate-500">Peak Turn</div>
               <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
-                122 ms
+                127 ms
               </div>
             </div>
           </div>

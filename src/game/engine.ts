@@ -443,7 +443,7 @@ export class GameEngine {
       const wasStuck = r.stuck;
       r.stuck = false;
       const a = actOf(r);
-      if (!a || a.kind !== 'M' || a.dir === undefined || wasStuck) continue;
+      if (!a || a.kind !== 'M' || a.dir === undefined || a.dir < 0 || a.dir > 3 || wasStuck) continue;
       const nx = r.x + DX[a.dir];
       const ny = r.y + DY[a.dir];
       if (!this.inb(nx, ny) || this.rock[this.idx(nx, ny)]) continue;
@@ -577,7 +577,10 @@ export class GameEngine {
         const t = byId.get(a.target);
         if (!t || t.owner !== r.owner) continue;
         if (manhattan(r.x, r.y, t.x, t.y) > this.cfg.transfer_range) continue;
-        const want = a.amount === undefined || a.amount < 0 ? r.cargo : Math.min(a.amount, r.cargo);
+        const want =
+          a.amount === undefined || !Number.isFinite(a.amount) || a.amount < 0
+            ? r.cargo
+            : Math.min(Math.trunc(a.amount), r.cargo);
         const g = Math.min(want, this.cargoCap(t.owner, t.cls) - t.cargo);
         if (g <= 0) continue;
         r.cargo -= g;
@@ -670,9 +673,11 @@ export class GameEngine {
   snapshot(): TurnSnapshot {
     const visibleMasks: Uint8Array[] = [];
     const sensedMasks: Uint8Array[] = [];
+    const revealedMasks: Uint8Array[] = [];
     for (let p = 0; p < this.P; p++) {
       visibleMasks.push(this.discMask(p, false));
       sensedMasks.push(this.discMask(p, true));
+      revealedMasks.push(new Uint8Array(this.players[p].revealed));
     }
     return {
       turn: this.turn,
@@ -704,6 +709,7 @@ export class GameEngine {
       events: [...this.events],
       visibleMasks,
       sensedMasks,
+      revealedMasks,
     };
   }
 
@@ -773,7 +779,12 @@ export class MatchSession {
         if (this.engine.players[p].eliminated) {
           inputs.push({ acts: new Map(), spawn: null, upgrade: null });
         } else {
-          inputs.push(this.bots[p].decide(this.engine.perception(p)));
+          try {
+            inputs.push(this.bots[p].decide(this.engine.perception(p)));
+          } catch (err) {
+            console.error(`[turn ${this.engine.turn}] bot P${p} (${this.bots[p].name}) threw:`, err);
+            inputs.push({ acts: new Map(), spawn: null, upgrade: null });
+          }
         }
       }
       this.engine.step(inputs);
