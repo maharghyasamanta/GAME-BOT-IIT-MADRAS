@@ -21,6 +21,7 @@ class BaseBotMemory {
   protected coins: Int32Array = new Int32Array(0);
   protected portalExit: Int32Array = new Int32Array(0);
   protected safe: Uint8Array = new Uint8Array(0);
+  protected lastSeenTurn: Int32Array = new Int32Array(0);
 
   protected ensureInit(view: BotPerception): void {
     if (this.N === view.width * view.height) return;
@@ -32,6 +33,7 @@ class BaseBotMemory {
     this.coins = new Int32Array(this.N);
     this.portalExit = new Int32Array(this.N).fill(-1);
     this.safe = new Uint8Array(this.N);
+    this.lastSeenTurn = new Int32Array(this.N).fill(-1);
     for (const [vx, vy] of view.vaults) {
       this.safe[vy * this.W + vx] = 1;
     }
@@ -41,6 +43,7 @@ class BaseBotMemory {
     this.ensureInit(view);
     for (let i = 0; i < this.N; i++) {
       if (!view.visibleMask[i]) continue;
+      this.lastSeenTurn[i] = view.turn;
       if (view.rock[i]) this.tile[i] = '#';
       else if (view.portalAt[i] >= 0) this.tile[i] = 'P';
       else if (view.hazard[i] && (view.sensedMask[i] || view.revealedHazards[i])) {
@@ -1381,6 +1384,7 @@ export class StarterPythonPlusBot extends BaseBotMemory implements BotController
 export class LegendBot extends BaseBotMemory implements BotController {
   id: BotProfileId = 'legend';
   name = 'Legend';
+  readonly nature = 'ELIMINATOR';
 
   private lastScanTurn = -99;
   private scannedAt: Array<[number, number]> = [];
@@ -1388,6 +1392,10 @@ export class LegendBot extends BaseBotMemory implements BotController {
   private enemyTurns = 0;
   private losses = 0;
   private prevIds = new Set<number>();
+  private enemySightings = new Map<
+    number,
+    { x: number; y: number; owner: number; cls: RoverClass; cargo: number; turnSeen: number }
+  >();
 
   private atkDmg(view: BotPerception, cls: RoverClass, owner: number): number {
     const lv = view.players[owner]?.levels.WEAPON ?? 0;
@@ -1404,11 +1412,11 @@ export class LegendBot extends BaseBotMemory implements BotController {
     return Math.trunc(((view.config.base_mine + view.config.up_mine * lv) * getClassStats(view.config, cls).mine) / 100);
   }
 
-  private turretMask(view: BotPerception): Uint8Array {
+  private turretMask(view: BotPerception, excludePlayer = -1): Uint8Array {
     const mask = new Uint8Array(this.N);
     const tr = view.config.turret_range;
     for (let q = 0; q < view.playersCount; q++) {
-      if (q === view.me || !view.players[q].alive) continue;
+      if (q === view.me || q === excludePlayer || !view.players[q].alive) continue;
       const [vx, vy] = view.vaults[q];
       for (let dy = -tr; dy <= tr; dy++) {
         const ny = vy + dy;
@@ -1555,6 +1563,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
     const dr = cfg.deposit_range;
     const atkRange = cfg.attack_range;
     const xferRange = cfg.transfer_range;
+    const minSpawn = Math.min(cfg.spawn_cost, cfg.miner_cost, cfg.carrier_cost, cfg.scout_cost);
     const [hx, hy] = view.vaults[view.me];
     const homeIdx = hy * this.W + hx;
 
@@ -1564,7 +1573,63 @@ export class LegendBot extends BaseBotMemory implements BotController {
     for (const id of this.prevIds) if (!nowIds.has(id)) newLosses++;
     this.prevIds = nowIds;
     this.losses += newLosses;
+
+    // Maintain sighting memory for fleeing/hidden enemy rovers
+    const visibleEnemyIds = new Set<number>(view.enemies.map((e) => e.id));
+    for (const [eid, s] of this.enemySightings) {
+      const si = s.y * this.W + s.x;
+      if (
+        !view.players[s.owner]?.alive ||
+        view.turn - s.turnSeen > 12 ||
+        (view.visibleMask[si] && !visibleEnemyIds.has(eid))
+      ) {
+        this.enemySightings.delete(eid);
+      }
+    }
+    for (const e of view.enemies) {
+      this.enemySightings.set(e.id, {
+        x: e.x,
+        y: e.y,
+        owner: e.owner,
+        cls: e.cls,
+        cargo: e.cargo,
+        turnSeen: view.turn,
+      });
+    }
+
+    // Select primary opponent to eliminate from the game
+    let preyIdx = -1;
+    let preyScore = INF;
+    for (let q = 0; q < view.playersCount; q++) {
+      if (q === view.me || !view.players[q].alive) continue;
+      const pl = view.players[q];
+      const [vx, vy] = view.vaults[q];
+      const sc = pl.bank + pl.levels.ARMOR * 160 + pl.levels.WEAPON * 180 + manhattan(hx, hy, vx, vy) * 2;
+      if (sc < preyScore) {
+        preyScore = sc;
+        preyIdx = q;
+      }
+    }
+    const preyBank = preyIdx >= 0 ? view.players[preyIdx].bank : INF;
+    const [evx, evy] = preyIdx >= 0 ? view.vaults[preyIdx] : [-1, -1];
+    const evIdx = preyIdx >= 0 ? evy * this.W + evx : -1;
+
     const inTurret = this.turretMask(view);
+    const inOtherTurret = preyIdx >= 0 ? this.turretMask(view, preyIdx) : inTurret;
+    const preyTurretZone = new Uint8Array(this.N);
+    if (preyIdx >= 0) {
+      const tr = cfg.turret_range;
+      for (let dy = -tr; dy <= tr; dy++) {
+        const ny = evy + dy;
+        if (ny < 0 || ny >= this.H) continue;
+        for (let dx = -tr; dx <= tr; dx++) {
+          const nx = evx + dx;
+          if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= tr) {
+            preyTurretZone[ny * this.W + nx] = 1;
+          }
+        }
+      }
+    }
     const homeDist = this.computeHomeDist(view, inTurret);
 
     const blockedMask = new Uint8Array(this.N);
@@ -1648,10 +1713,42 @@ export class LegendBot extends BaseBotMemory implements BotController {
     for (const r of view.myRovers) counts[r.cls]++;
     const nRovers = view.myRovers.length;
 
-    // Economy: Upgrade decision (ROI + combat-reactive Armor/Weapon)
+    const armorLv = view.players[view.me].levels.ARMOR;
+    const weaponLv = view.players[view.me].levels.WEAPON;
+    const preyArmorLv = preyIdx >= 0 ? view.players[preyIdx].levels.ARMOR : 0;
+    const preyWeaponLv = preyIdx >= 0 ? view.players[preyIdx].levels.WEAPON : 0;
+
+    // Elimination Nature state thresholds
+    const preyPlayers = view.players[preyIdx];
+    const preyThreatening = view.enemies.some((e) => manhattan(e.x, e.y, hx, hy) <= 10);
+    const coreEcoReady = counts.MINER >= 3 || (view.turn >= 45 && nRovers >= 5);
+    const huntReady = preyIdx >= 0 && (coreEcoReady || (preyBank < minSpawn && view.turn >= 30 && counts.STANDARD >= 3));
+    const healthyStdCount = view.myRovers.filter(
+      (r) => r.cls === 'STANDARD' && r.hp > cfg.turret_damage * 3 + 12
+    ).length;
+    const drainable = preyBank <= Math.max(700, rem * cfg.raid_rate * 1.4);
+    const siegeReady =
+      preyIdx >= 0 &&
+      coreEcoReady &&
+      ((healthyStdCount >= 4 && (weaponLv >= 1 || counts.STANDARD >= 5)) ||
+        (preyBank < 200 && healthyStdCount >= 2 && view.turn >= 30) ||
+        (healthyStdCount >= 3 && (weaponLv > preyWeaponLv || armorLv > preyArmorLv) && view.turn >= 35));
+
+    // Economy: Upgrade decision (DRILL 1 -> WEAPON/ARMOR -> DRILL/CARGO scaling)
     let chosenUpgrade: UpgradeType | null = null;
     const drillLv = view.players[view.me].levels.DRILL;
-    if (drillLv < cfg.max_level && rem >= 50) {
+    const cargoLv = view.players[view.me].levels.CARGO;
+
+    // Prioritize combat upgrades once core mining engine (3+ MINERs, DRILL >= 1) is running
+    const combatUpStage =
+      preyIdx >= 0 &&
+      counts.MINER >= 3 &&
+      drillLv >= 1 &&
+      rem >= 60 &&
+      (weaponLv < 2 || armorLv < 2) &&
+      (counts.STANDARD >= 3 || this.enemyTurns >= 2 || (preyPlayers && preyBank < 900));
+
+    if (drillLv < cfg.max_level && rem >= 50 && (!combatUpStage || drillLv === 0)) {
       const upCost = getUpgradeCost(cfg, drillLv + 1);
       const mineBonus =
         counts.MINER * ((cfg.up_mine * getClassStats(cfg, 'MINER').mine) / 100) +
@@ -1665,7 +1762,35 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
     }
 
-    const cargoLv = view.players[view.me].levels.CARGO;
+    const underPressure = this.enemyTurns >= 3 && (this.combatPressure >= 4.0 || this.losses >= 2);
+    if (
+      !chosenUpgrade &&
+      (underPressure || combatUpStage) &&
+      counts.STANDARD >= 2 &&
+      nRovers >= 4 &&
+      (totalOre > 300 || preyBank < 700) &&
+      rem >= 55
+    ) {
+      // WEAPON first for fast kills unless taking losses or about to breach heavy turrets
+      const wantArmor = this.losses >= 2 ? armorLv <= weaponLv : armorLv < weaponLv;
+      const order: UpgradeType[] = wantArmor ? ['ARMOR', 'WEAPON'] : ['WEAPON', 'ARMOR'];
+      const enemyHasCombatTech = preyArmorLv >= 2 || preyWeaponLv >= 2 || (this.losses >= 3 && (preyArmorLv >= 1 || preyWeaponLv >= 1));
+      const cap = Math.min(
+        enemyHasCombatTech && bank >= 700 && this.combatPressure >= 8 ? COMBAT_UP_MAX_LV_RICH : COMBAT_UP_MAX_LV,
+        cfg.max_level
+      );
+      for (const up of order) {
+        const lv = view.players[view.me].levels[up];
+        if (lv >= cap) continue;
+        const cost = getUpgradeCost(cfg, lv + 1);
+        const reserve = combatUpStage ? 120 : COMBAT_UP_RESERVE;
+        if (bank >= cost + reserve) {
+          chosenUpgrade = up;
+          break;
+        }
+      }
+    }
+
     if (!chosenUpgrade && cargoLv < cfg.max_level && rem >= 60 && drillLv >= 1) {
       const upCost = getUpgradeCost(cfg, cargoLv + 1);
       if (bank >= upCost && nRovers >= 5 && medianOreD >= 6) {
@@ -1677,31 +1802,16 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
     }
 
-    const armorLv = view.players[view.me].levels.ARMOR;
-    const weaponLv = view.players[view.me].levels.WEAPON;
-    const underPressure = this.enemyTurns >= 3 && (this.combatPressure >= 4.0 || this.losses >= 2);
-    if (
-      !chosenUpgrade &&
-      underPressure &&
-      counts.STANDARD >= 3 &&
-      nRovers >= 5 &&
-      totalOre > 400 &&
-      rem >= 70
-    ) {
-      // ARMOR (HP) protects every rover, so it goes first once we start losing units.
-      const wantArmor = this.losses >= 2 ? armorLv <= weaponLv : armorLv < weaponLv;
-      const order: UpgradeType[] = wantArmor ? ['ARMOR', 'WEAPON'] : ['WEAPON', 'ARMOR'];
-      const cap = Math.min(
-        bank >= 700 && this.combatPressure >= 8 ? COMBAT_UP_MAX_LV_RICH : COMBAT_UP_MAX_LV,
-        cfg.max_level
-      );
-      for (const up of order) {
-        const lv = view.players[view.me].levels[up];
-        if (lv >= cap) continue;
-        const cost = getUpgradeCost(cfg, lv + 1);
-        if (bank >= cost + COMBAT_UP_RESERVE) {
-          chosenUpgrade = up;
-          break;
+    if (!chosenUpgrade && drillLv < cfg.max_level && rem >= 50) {
+      const upCost = getUpgradeCost(cfg, drillLv + 1);
+      const mineBonus =
+        counts.MINER * ((cfg.up_mine * getClassStats(cfg, 'MINER').mine) / 100) +
+        counts.STANDARD * ((cfg.up_mine * getClassStats(cfg, 'STANDARD').mine) / 100) +
+        counts.SCOUT * ((cfg.up_mine * getClassStats(cfg, 'SCOUT').mine) / 100);
+      const estGain = rem * 0.38 * mineBonus;
+      if ((counts.MINER + counts.STANDARD >= 4 || drillLv >= 1) && bank >= upCost) {
+        if (estGain > upCost * 1.4 && (totalOre > upCost * 1.6 || rem > 100)) {
+          chosenUpgrade = 'DRILL';
         }
       }
     }
@@ -1721,7 +1831,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
       if (bank >= cost + 300) chosenUpgrade = 'SENSOR' as UpgradeType;
     }
 
-    // Economy: Spawn decision
+    // Economy: Spawn decision (3-5 MINER core first, then Hunter-Raider STANDARD surge)
     let chosenSpawn: RoverClass | null = null;
     const spawnBlocked =
       view.myRovers.some((r) => r.x === hx && r.y === hy) || view.enemies.some((e) => e.x === hx && e.y === hy);
@@ -1731,7 +1841,13 @@ export class LegendBot extends BaseBotMemory implements BotController {
     }).length;
 
     if (!spawnBlocked && nRovers < cfg.max_rovers && queuedNearHome < 6) {
-      const maxUseful = Math.max(4, Math.min(cfg.max_rovers, Math.trunc((totalOre + frontierCells.length * 28) / 140) + 2));
+      const maxUseful = Math.max(
+        4,
+        Math.min(
+          cfg.max_rovers,
+          Math.trunc((totalOre + frontierCells.length * 28) / 140) + 2 + (preyIdx >= 0 ? 6 : 0)
+        )
+      );
       const estPayback = (cls: RoverClass): number => {
         const cost = getClassStats(cfg, cls).cost;
         if (cls === 'CARRIER') {
@@ -1748,10 +1864,13 @@ export class LegendBot extends BaseBotMemory implements BotController {
         const mineTurns = Math.ceil(cap / rate);
         const travel = Math.max(3, nearestOreD + Math.trunc(nRovers / 7));
         const usable = rem - 3;
-        if (usable <= travel + 4 || (totalOre < 110 && frontierCells.length === 0)) return -1;
+        const stdAllowedOnDepleted = cls === 'STANDARD' && preyIdx >= 0 && rem >= 55 && bank >= 220;
+        if (usable <= travel + 4 || (totalOre < 110 && frontierCells.length === 0 && !stdAllowedOnDepleted)) return -1;
         let exp = (usable / (2 * travel + mineTurns)) * cap * 0.85;
         if (cls === 'SCOUT') exp += (counts.SCOUT === 0 && rem >= 80 ? 130 : 0) + nearbyCoins * 0.5;
-        if (cls === 'STANDARD' && this.combatPressure >= 3.5 && rem >= 55) exp += 55;
+        if (cls === 'STANDARD' && preyIdx >= 0 && rem >= 45 && counts.MINER >= 3 && (totalOre >= 140 || bank >= 220)) {
+          exp += 65 + (drainable ? 65 : 0);
+        }
         return exp - cost;
       };
 
@@ -1765,11 +1884,22 @@ export class LegendBot extends BaseBotMemory implements BotController {
         let minerScore = estPayback('MINER');
         let stdScore = estPayback('STANDARD');
         const carrierScore = estPayback('CARRIER');
-        const desiredRatio = this.combatPressure >= 5.5 ? 2 : this.combatPressure >= 3.0 ? 3 : 4;
-        if (counts.STANDARD * desiredRatio < counts.MINER && (this.combatPressure >= 1.5 || counts.MINER >= 4)) {
-          stdScore += this.combatPressure >= 5.5 ? 75 : 55;
+        if (counts.MINER < 3) {
+          minerScore += 120;
+        } else {
+          const ecoSurge = drillLv >= 2 && (weaponLv >= 1 || bank >= 600);
+          const targetArmy =
+            preyIdx >= 0 && rem >= 45
+              ? ecoSurge
+                ? Math.min(18, 9 + weaponLv * 3 + armorLv * 2)
+                : Math.min(12, 6 + armorLv * 2)
+              : 2;
+          const keepLateFloor = rem < 65 && counts.STANDARD >= 6 && bank < 240;
+          if (counts.STANDARD < targetArmy && !keepLateFloor && (totalOre >= 120 || bank >= 220)) {
+            stdScore += (preyBank < 400 ? 180 : ecoSurge ? 150 : 120) + (this.combatPressure >= 4 ? 30 : 0);
+          }
+          if (counts.MINER >= (ecoSurge ? 6 : 5) && preyIdx >= 0) minerScore -= 45;
         }
-        if (counts.MINER < 3) minerScore += 30;
         candidates.push({ cls: 'MINER', score: minerScore });
         candidates.push({ cls: 'STANDARD', score: stdScore });
         candidates.push({ cls: 'CARRIER', score: carrierScore });
@@ -1790,7 +1920,7 @@ export class LegendBot extends BaseBotMemory implements BotController {
     if (chosenUpgrade) {
       const upCost = getUpgradeCost(cfg, view.players[view.me].levels[chosenUpgrade] + 1);
       if (chosenSpawn && bank < upCost + getClassStats(cfg, chosenSpawn).cost) {
-        if (chosenUpgrade === 'DRILL' && counts.MINER + counts.STANDARD >= 4) {
+        if ((chosenUpgrade === 'DRILL' && counts.MINER + counts.STANDARD >= 4) || (combatUpStage && chosenUpgrade === 'WEAPON')) {
           chosenSpawn = null;
         } else {
           chosenUpgrade = null;
@@ -1909,12 +2039,18 @@ export class LegendBot extends BaseBotMemory implements BotController {
       enemyHpLeft.set(e.id, (enemyHpLeft.get(e.id) ?? e.hp) - dmg);
     };
 
-    // Pass 1A: Guaranteed kills sorted by cargo + cost + proximity to our vault
+    // Pass 1A: Guaranteed kills sorted by cargo + cost + proximity to home or prey vault
     const sortedEnemies = [...view.enemies].sort((a, b) => {
       const scoreA =
-        getClassStats(cfg, a.cls).cost + a.cargo * 2 + (manhattan(a.x, a.y, hx, hy) <= 6 ? 120 : 0);
+        getClassStats(cfg, a.cls).cost +
+        a.cargo * 2 +
+        (a.owner === preyIdx ? 50 : 0) +
+        (manhattan(a.x, a.y, hx, hy) <= 6 ? 120 : 0);
       const scoreB =
-        getClassStats(cfg, b.cls).cost + b.cargo * 2 + (manhattan(b.x, b.y, hx, hy) <= 6 ? 120 : 0);
+        getClassStats(cfg, b.cls).cost +
+        b.cargo * 2 +
+        (b.owner === preyIdx ? 50 : 0) +
+        (manhattan(b.x, b.y, hx, hy) <= 6 ? 120 : 0);
       return scoreB - scoreA;
     });
     for (const e of sortedEnemies) {
@@ -1928,16 +2064,20 @@ export class LegendBot extends BaseBotMemory implements BotController {
       }
     }
 
-    // Pass 1B: Favorable chip damage by STANDARD rovers on weakest remaining target
+    // Pass 1B: Aggressive chip fire by STANDARD (safe or finishing) + finish off crippled prey
     for (const e of [...view.enemies]
       .filter((x) => (enemyHpLeft.get(x.id) ?? 0) > 0)
       .sort((a, b) => (enemyHpLeft.get(a.id) ?? a.hp) - (enemyHpLeft.get(b.id) ?? b.hp))) {
       for (const r of reach(e)) {
         if ((enemyHpLeft.get(e.id) ?? 0) <= 0) break;
         const retaliation = this.atkDmg(view, e.cls, e.owner);
-        const finishes = (enemyHpLeft.get(e.id) ?? 0) <= this.atkDmg(view, r.cls, view.me);
-        const healthyEnough = r.hp > retaliation * 2 || finishes;
-        if (r.cls === 'STANDARD' && healthyEnough && (r.cargo <= 35 || manhattan(e.x, e.y, hx, hy) <= 5)) {
+        const myDmg = this.atkDmg(view, r.cls, view.me);
+        const ehp = enemyHpLeft.get(e.id) ?? e.hp;
+        const finishes = ehp <= myDmg;
+        const nearHomeOrPrey =
+          manhattan(e.x, e.y, hx, hy) <= 5 || (evx >= 0 && manhattan(e.x, e.y, evx, evy) <= 3);
+        const healthyEnough = r.hp > retaliation * 2 || finishes || (e.cls !== 'STANDARD' && r.hp > retaliation);
+        if (r.cls === 'STANDARD' && healthyEnough && (r.cargo <= 45 || nearHomeOrPrey || ehp <= myDmg * 2)) {
           fireAt(r, e);
         }
       }
@@ -2094,10 +2234,14 @@ export class LegendBot extends BaseBotMemory implements BotController {
       if (r.cargo > 0) goHome(r, pf);
     }
 
-    // Phase 5: Miners & Standard Rovers
+    // Phase 5: Miners & Elimination Hunter-Raiders (STANDARD)
     const stationaryCarriers = view.myRovers.filter(
       (c) => c.cls === 'CARRIER' && !moved.has(c.id) && c.cargo < this.cargoCap(view, 'CARRIER')
     );
+    const carrierRoom = new Map<number, number>();
+    for (const c of stationaryCarriers) {
+      carrierRoom.set(c.id, this.cargoCap(view, 'CARRIER') - c.cargo);
+    }
     const workers = view.myRovers
       .filter((r) => !acted.has(r.id))
       .sort((a, b) => {
@@ -2110,6 +2254,27 @@ export class LegendBot extends BaseBotMemory implements BotController {
         return b.cargo - a.cargo;
       });
 
+    // Designate up to 2 healthy Raiders closest to prey vault to break defense & hold (evx, evy)
+    const designatedRaiderIds = new Set<number>();
+    const patrolReserved = new Uint8Array(this.N);
+    let raiderAssigned =
+      evIdx >= 0 && view.myRovers.some((mr) => mr.cls === 'STANDARD' && mr.y * this.W + mr.x === evIdx);
+    if (siegeReady && evIdx >= 0) {
+      const raiderCands: Array<{ id: number; d: number }> = [];
+      for (const mr of view.myRovers) {
+        if (acted.has(mr.id) || mr.stuck || mr.cls !== 'STANDARD') continue;
+        const mCap = this.cargoCap(view, 'STANDARD');
+        if (mr.hp <= cfg.turret_damage * 3 + 12 || mr.cargo >= mCap) continue;
+        if (preyBank >= minSpawn && mCap - mr.cargo < Math.min(20, cfg.raid_rate)) continue;
+        raiderCands.push({ id: mr.id, d: manhattan(mr.x, mr.y, evx, evy) });
+      }
+      raiderCands.sort((a, b) => a.d - b.d);
+      const slots = raiderAssigned ? 1 : 2;
+      for (let i = 0; i < Math.min(slots, raiderCands.length); i++) {
+        designatedRaiderIds.add(raiderCands[i].id);
+      }
+    }
+
     for (const r of workers) {
       if (acted.has(r.id)) continue;
       const ri = r.y * this.W + r.x;
@@ -2117,9 +2282,12 @@ export class LegendBot extends BaseBotMemory implements BotController {
       const rate = this.mineRate(view, r.cls);
       const room = cap - r.cargo;
 
-      // Survival retreat for non-STANDARD units
-      const localThreat = threatAt[ri];
-      const lowHpStd = r.cls === 'STANDARD' && r.hp < r.maxHp * LOW_HP_FRAC && r.hp <= localThreat * 2;
+      // Survival retreat for battered rovers & raiders under turret/combat fire
+      const localThreat = threatAt[ri] + (preyTurretZone[ri] ? cfg.turret_damage : 0);
+      const lowHpStd =
+        r.cls === 'STANDARD' &&
+        (r.hp < r.maxHp * LOW_HP_FRAC || (preyTurretZone[ri] && r.hp <= cfg.turret_damage * 2 + 10)) &&
+        r.hp <= localThreat * 2;
       if (
         localThreat > 0 &&
         (lowHpStd ||
@@ -2131,7 +2299,13 @@ export class LegendBot extends BaseBotMemory implements BotController {
           const ny = r.y + DY[d];
           if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
           const ni = ny * this.W + nx;
-          if (this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !blockedMask[ni] && !inTurret[ni] && threatAt[ni] < localThreat) {
+          if (
+            this.tile[ni] !== '#' &&
+            this.tile[ni] !== 'H' &&
+            !blockedMask[ni] &&
+            !inTurret[ni] &&
+            threatAt[ni] < threatAt[ri]
+          ) {
             moveByDir(r, d);
             break;
           }
@@ -2139,25 +2313,50 @@ export class LegendBot extends BaseBotMemory implements BotController {
         if (acted.has(r.id)) continue;
       }
 
+      // Park on prey's vault to steal raid_rate (25/turn) and block opponent spawns
+      if (
+        r.cls === 'STANDARD' &&
+        ri === evIdx &&
+        preyIdx >= 0 &&
+        r.hp > cfg.turret_damage * 2 + 10 &&
+        ((preyBank > 0 && room > 0) || preyBank < minSpawn || threatAt[ri] === 0)
+      ) {
+        if (!(room <= 0 && preyBank >= minSpawn)) {
+          acted.add(r.id);
+          raiderAssigned = true;
+          continue;
+        }
+      }
+
       // Hand off to stationary carrier
       if (r.cls === 'MINER' && r.cargo >= Math.min(cap, Math.max(20, rate * 2))) {
         const buddy = stationaryCarriers.find(
           (c) =>
             manhattan(r.x, r.y, c.x, c.y) <= xferRange &&
-            this.cargoCap(view, 'CARRIER') - c.cargo >= Math.min(20, r.cargo)
+            (carrierRoom.get(c.id) ?? 0) >= Math.min(20, r.cargo)
         );
         if (buddy) {
           acts.set(r.id, { kind: 'T', target: buddy.id });
+          carrierRoom.set(buddy.id, Math.max(0, (carrierRoom.get(buddy.id) ?? 0) - r.cargo));
           acted.add(r.id);
           continue;
         }
       }
 
-      if (r.cargo >= cap || (r.cargo > 0 && room < Math.max(3, Math.trunc(rate * 0.55)))) {
+      const isDesignatedRaider = designatedRaiderIds.has(r.id);
+      if (r.cargo >= cap || (!isDesignatedRaider && r.cargo > 0 && room < Math.max(3, Math.trunc(rate * 0.55)))) {
         if (goHome(r)) continue;
       }
 
       const avoidD = r.cls !== 'STANDARD' ? dangerMask : null;
+      const canEnterPreyTurret =
+        r.cls === 'STANDARD' &&
+        siegeReady &&
+        r.hp > cfg.turret_damage * 3 + 12 &&
+        (isDesignatedRaider ? room > 0 || preyBank < minSpawn : r.cargo < Math.trunc(cap * 0.85));
+      const unitTurretMask = canEnterPreyTurret ? inOtherTurret : inTurret;
+      const softTurret = canEnterPreyTurret ? preyTurretZone : null;
+
       if (pastBudget()) {
         if (!r.stuck && r.cargo > 0 && goHome(r)) continue;
         if (rate > 0 && room > 0 && this.ore[ri] > 0) {
@@ -2166,13 +2365,188 @@ export class LegendBot extends BaseBotMemory implements BotController {
         }
         continue;
       }
-      const pf = this.pathField(ri, blockedMask, inTurret, avoidD, null);
+      const pf = this.pathField(ri, blockedMask, unitTurretMask, avoidD, softTurret);
+
+      // Vanguard Raiders drive straight onto prey's vault (or clear blockers on evIdx) before chasing strays
+      if (!r.stuck && isDesignatedRaider && evIdx >= 0 && canEnterPreyTurret) {
+        if (!raiderAssigned && !blockedMask[evIdx] && this.tile[evIdx] !== '#' && this.tile[evIdx] !== 'H') {
+          if (pickFromScores(r, [{ idx: evIdx, score: 340 }], pf)) {
+            raiderAssigned = true;
+            continue;
+          }
+        } else if (blockedMask[evIdx]) {
+          const adjVault: Array<{ idx: number; score: number }> = [];
+          for (let d = 0; d < 4; d++) {
+            const nx = evx + DX[d];
+            const ny = evy + DY[d];
+            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
+              const ni = ny * this.W + nx;
+              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !unitTurretMask[ni]) {
+                adjVault.push({ idx: ni, score: 310 });
+              }
+            }
+          }
+          if (adjVault.length > 0 && pickFromScores(r, adjVault, pf)) {
+            continue;
+          }
+        }
+      }
 
       if (!r.stuck && room > 0 && coinCells.length > 0) {
         const coinScores = coinCells
-          .filter((ci) => !blockedMask[ci] && !coinReserved[ci] && (!avoidD || !avoidD[ci]) && manhattan(r.x, r.y, ci % this.W, Math.trunc(ci / this.W)) <= 12)
+          .filter(
+            (ci) =>
+              !blockedMask[ci] &&
+              !coinReserved[ci] &&
+              (!avoidD || !avoidD[ci]) &&
+              manhattan(r.x, r.y, ci % this.W, Math.trunc(ci / this.W)) <= (r.cls === 'STANDARD' && huntReady ? 4 : 12)
+          )
           .map((ci) => ({ idx: ci, score: Math.min(this.coins[ci], room) * 5 }));
         if (pickFromScores(r, coinScores, pf, 0, true)) continue;
+      }
+
+      // Local base defense even before full huntReady
+      if (!r.stuck && r.cls === 'STANDARD' && preyThreatening && r.cargo < Math.trunc(cap * 0.75) && r.hp >= r.maxHp * LOW_HP_FRAC) {
+        const defScores: Array<{ idx: number; score: number }> = [];
+        for (const e of view.enemies) {
+          if (manhattan(e.x, e.y, hx, hy) > 10) continue;
+          for (let d = 0; d < 4; d++) {
+            const nx = e.x + DX[d];
+            const ny = e.y + DY[d];
+            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
+              const ni = ny * this.W + nx;
+              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
+                defScores.push({ idx: ni, score: 180 + e.cargo * 2 });
+              }
+            }
+          }
+        }
+        if (defScores.length > 0 && pickFromScores(r, defScores, pf)) continue;
+      }
+
+      // Elimination Nature (Hunter-Killer & Vault Raider): intercept enemies, seize prey vault, sweep survivors
+      if (!r.stuck && r.cls === 'STANDARD' && huntReady && r.cargo < Math.trunc(cap * 0.85) && r.hp >= r.maxHp * LOW_HP_FRAC) {
+        const huntScores: Array<{ idx: number; score: number }> = [];
+        for (const e of view.enemies) {
+          const ei = e.y * this.W + e.x;
+          if (unitTurretMask[ei]) continue;
+          const isPrey = e.owner === preyIdx;
+          const baseHunt =
+            165 +
+            (isPrey ? 75 : 0) +
+            (e.cls === 'MINER' ? 90 : e.cls === 'CARRIER' ? 65 : 35) +
+            e.cargo * 3 +
+            Math.max(0, e.maxHp - e.hp);
+          for (let d = 0; d < 4; d++) {
+            const nx = e.x + DX[d];
+            const ny = e.y + DY[d];
+            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
+              const ni = ny * this.W + nx;
+              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !unitTurretMask[ni]) {
+                huntScores.push({ idx: ni, score: baseHunt });
+              }
+            }
+          }
+        }
+        if (huntScores.length > 0 && pickFromScores(r, huntScores, pf)) continue;
+
+        // Track recently seen hidden enemy positions when out of sight
+        if (this.enemySightings.size > 0) {
+          const sightScores: Array<{ idx: number; score: number }> = [];
+          for (const s of this.enemySightings.values()) {
+            const si = s.y * this.W + s.x;
+            if (!blockedMask[si] && this.tile[si] !== '#' && this.tile[si] !== 'H' && !unitTurretMask[si]) {
+              sightScores.push({ idx: si, score: 135 + s.cargo * 2 - (view.turn - s.turnSeen) * 6 });
+            }
+          }
+          if (sightScores.length > 0 && pickFromScores(r, sightScores, pf)) continue;
+        }
+
+        // Fallback vault rush if primary Raider wasn't able to move onto evIdx
+        if (
+          canEnterPreyTurret &&
+          !raiderAssigned &&
+          evIdx >= 0 &&
+          !blockedMask[evIdx] &&
+          this.tile[evIdx] !== '#' &&
+          this.tile[evIdx] !== 'H' &&
+          (preyBank > 0 || view.enemies.length === 0)
+        ) {
+          if (pickFromScores(r, [{ idx: evIdx, score: 260 }], pf)) {
+            raiderAssigned = true;
+            continue;
+          }
+        }
+
+        // Sweep fog frontiers, enemy ore clusters, and oldest unseen tiles to track down every survivor
+        if (raiderAssigned || preyBank < minSpawn || siegeReady) {
+          if (frontierCells.length > 0) {
+            const sweepFrontiers = frontierCells
+              .filter((f) => !blockedMask[f.idx] && !unitTurretMask[f.idx] && !patrolReserved[f.idx])
+              .map((f) => {
+                const fx = f.idx % this.W;
+                const fy = Math.trunc(f.idx / this.W);
+                const nearEnemySide = evx >= 0 ? Math.max(0, 40 - manhattan(fx, fy, evx, evy)) : 0;
+                return { idx: f.idx, score: 65 + f.unk * 10 + nearEnemySide };
+              });
+            if (sweepFrontiers.length > 0) {
+              const bestF = sweepFrontiers.reduce((a, b) =>
+                b.score / (pf.distArr[b.idx] + 2) > a.score / (pf.distArr[a.idx] + 2) ? b : a
+              );
+              if (pf.distArr[bestF.idx] < INF && pf.firstDir[bestF.idx] >= 0) {
+                patrolReserved[bestF.idx] = 1;
+                if (moveByDir(r, pf.firstDir[bestF.idx])) continue;
+              }
+            }
+          }
+          const staleCells: Array<{ idx: number; score: number }> = [];
+          for (let ci = 0; ci < this.N; ci++) {
+            if (blockedMask[ci] || patrolReserved[ci] || unitTurretMask[ci]) continue;
+            const t = this.tile[ci];
+            if (t === '#' || t === 'H' || t === '?') continue;
+            if (pf.distArr[ci] >= INF || pf.firstDir[ci] < 0) continue;
+            const age = view.turn - this.lastSeenTurn[ci];
+            if (age < 6) continue;
+            const x = ci % this.W;
+            const y = Math.trunc(ci / this.W);
+            const nearEnemySide = evx >= 0 ? Math.max(0, 30 - manhattan(x, y, evx, evy)) : 0;
+            staleCells.push({ idx: ci, score: age * 3.5 + nearEnemySide + (this.ore[ci] > 0 ? 15 : 0) });
+          }
+          if (staleCells.length > 0) {
+            let bestS = staleCells[0];
+            let bestV = -INF;
+            for (const s of staleCells) {
+              const v = s.score / (pf.distArr[s.idx] + 2);
+              if (v > bestV) {
+                bestV = v;
+                bestS = s;
+              }
+            }
+            if (bestV > 0) {
+              patrolReserved[bestS.idx] = 1;
+              if (moveByDir(r, pf.firstDir[bestS.idx])) continue;
+            }
+          }
+        }
+
+        // Otherwise stage outside prey turret or push toward enemy vault
+        if (evIdx >= 0) {
+          const siegeRing: Array<{ idx: number; score: number }> = [];
+          for (let dy = -4; dy <= 4; dy++) {
+            const ny = evy + dy;
+            if (ny < 0 || ny >= this.H) continue;
+            for (let dx = -4; dx <= 4; dx++) {
+              const nx = evx + dx;
+              const md = Math.abs(dx) + Math.abs(dy);
+              if (nx < 0 || nx >= this.W || md === 0 || md > 4) continue;
+              const ci = ny * this.W + nx;
+              if (!blockedMask[ci] && this.tile[ci] !== '#' && this.tile[ci] !== 'H' && !unitTurretMask[ci]) {
+                siegeRing.push({ idx: ci, score: 140 - md * 12 });
+              }
+            }
+          }
+          if (siegeRing.length > 0 && pickFromScores(r, siegeRing, pf)) continue;
+        }
       }
 
       const hereOre = this.ore[ri];
@@ -2200,50 +2574,11 @@ export class LegendBot extends BaseBotMemory implements BotController {
 
       if (r.cargo > 0 && goHome(r, pf)) continue;
 
-      // Active STANDARD interception for loaded or nearby threats before general exploration
-      if (r.cls === 'STANDARD' && view.enemies.length > 0 && r.hp >= r.maxHp * 0.35) {
-        const huntScores: Array<{ idx: number; score: number }> = [];
-        for (const e of view.enemies) {
-          if (inTurret[e.y * this.W + e.x]) continue;
-          if (e.cargo < 15 && manhattan(e.x, e.y, hx, hy) > 12) continue;
-          for (let d = 0; d < 4; d++) {
-            const nx = e.x + DX[d];
-            const ny = e.y + DY[d];
-            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
-              const ni = ny * this.W + nx;
-              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
-                huntScores.push({ idx: ni, score: 95 + e.cargo * 2 });
-              }
-            }
-          }
-        }
-        if (huntScores.length > 0 && pickFromScores(r, huntScores, pf)) continue;
-      }
-
       if (frontierCells.length > 0) {
         const expScores = frontierCells
           .filter((f) => !blockedMask[f.idx] && (!avoidD || !avoidD[f.idx]))
           .map((f) => ({ idx: f.idx, score: 28 + f.unk * 9 - f.cd * 0.45 }));
         if (pickFromScores(r, expScores, pf)) continue;
-      }
-
-      if (r.cls === 'STANDARD' && view.enemies.length > 0 && r.hp >= r.maxHp * 0.35) {
-        const huntScores: Array<{ idx: number; score: number }> = [];
-        for (const e of view.enemies) {
-          if (inTurret[e.y * this.W + e.x]) continue;
-          if (r.hp < r.maxHp * 0.6 && e.cargo < 15 && manhattan(e.x, e.y, hx, hy) > 12) continue;
-          for (let d = 0; d < 4; d++) {
-            const nx = e.x + DX[d];
-            const ny = e.y + DY[d];
-            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
-              const ni = ny * this.W + nx;
-              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
-                huntScores.push({ idx: ni, score: 80 + e.cargo * 2 });
-              }
-            }
-          }
-        }
-        if (huntScores.length > 0 && pickFromScores(r, huntScores, pf)) continue;
       }
     }
 
@@ -2381,7 +2716,7 @@ export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: str
   {
     id: 'legend',
     label: 'Legend',
-    tagline: 'Portal-aware routing, global ore reservation, focus-fire kills, and adaptive fleet economy',
+    tagline: 'Eliminator nature: hunter-killer focus-fire squads, vault siege & bank raiding, and adaptive ROI economy',
   },
   {
     id: 'conquest_heuristic',

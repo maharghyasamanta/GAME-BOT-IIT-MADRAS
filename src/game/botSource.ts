@@ -1,5 +1,5 @@
 export const BOT_PY_SOURCE = String.raw`#!/usr/bin/env python3
-"""Code Conquest — Legend Pure-Python heuristic bot (standard library only)."""
+"""Code Conquest — Legend Eliminator Pure-Python bot (standard library only)."""
 import sys
 import time
 from collections import deque
@@ -42,6 +42,8 @@ def in_radius(dx, dy, r):
 
 
 class Bot:
+    nature = "ELIMINATOR"
+
     def __init__(self):
         it = iter(read_block())
         _, me, n_players, w, h, max_turns = next(it).split()
@@ -80,17 +82,19 @@ class Bot:
         self.ore = [0] * self.N
         self.coins = [0] * self.N
         self.safe = [False] * self.N
+        self.last_seen_turn = [-1] * self.N
         for vx, vy in self.vaults.values():
             self.safe[vy * self.W + vx] = True
         self.portals = {}
         self.scanned_at = []
 
-        # Combat & attrition tracking
+        # Combat, attrition & Eliminator target tracking
         self.prev_ids = set()
         self.losses = 0
         self.enemy_turns = 0
         self.combat_pressure = 0.0
         self.last_scan_turn = -99
+        self.enemy_sightings = {}
 
         self.turn = 0
         self.players = {}
@@ -152,9 +156,12 @@ class Bot:
         )
         self.combat_pressure = self.combat_pressure * 0.8 + near_threat * 2.0 + new_losses * 3.0
 
+        visible_now = set()
         for _ in range(int(next(it).split()[1])):
             x, y, t, o, c = next(it).split()
             i = int(y) * self.W + int(x)
+            visible_now.add(i)
+            self.last_seen_turn[i] = self.turn
             self.tile[i] = t
             self.ore[i] = int(o)
             self.coins[i] = int(c)
@@ -162,6 +169,27 @@ class Bot:
                 self.safe[i] = True
             elif t == "H":
                 self.safe[i] = False
+
+        # Maintain sighting memory for fleeing/hidden enemy rovers
+        visible_enemy_ids = {e["id"] for e in self.enemies}
+        for eid in list(self.enemy_sightings.keys()):
+            sx, sy, s_owner, _, _, turn_seen = self.enemy_sightings[eid]
+            si = sy * self.W + sx
+            if (
+                self.players.get(s_owner, {}).get("alive", 0) != 1
+                or self.turn - turn_seen > 12
+                or (si in visible_now and eid not in visible_enemy_ids)
+            ):
+                del self.enemy_sightings[eid]
+        for e in self.enemies:
+            self.enemy_sightings[e["id"]] = (
+                e["x"],
+                e["y"],
+                e["owner"],
+                e["cls"],
+                e["cargo"],
+                self.turn,
+            )
 
         for _ in range(int(next(it).split()[1])):
             ax, ay, bx, by = map(int, next(it).split())
@@ -239,16 +267,16 @@ class Bot:
         return self.cfg["up_cost_3"] * (1 << (next_lv - 3))
 
     # ------------------------------------------------------------------ fast pathfinding
-    def alive_enemy_vaults(self):
+    def alive_enemy_vaults(self, skip_player=None):
         return [
             v for p, v in self.vaults.items()
-            if p != self.me and self.players.get(p, {}).get("alive", 0) == 1
+            if p != self.me and p != skip_player and self.players.get(p, {}).get("alive", 0) == 1
         ]
 
-    def turret_mask(self):
+    def turret_mask(self, skip_player=None):
         mask = [False] * self.N
         tr = self.cfg["turret_range"]
-        for vx, vy in self.alive_enemy_vaults():
+        for vx, vy in self.alive_enemy_vaults(skip_player):
             for dy in range(-tr, tr + 1):
                 ny = vy + dy
                 if not (0 <= ny < self.H):
@@ -344,7 +372,7 @@ class Bot:
                         step_cost += 1
                     if not safe[land] and lt != "~" and lt != "P":
                         step_cost += 1
-                    if soft_mask is not None and soft_mask[ni]:
+                    if soft_mask is not None and soft_mask[land]:
                         step_cost += 3
 
                     nd = d + step_cost
@@ -358,10 +386,25 @@ class Bot:
         return dist_arr, first_dir
 
     # ------------------------------------------------------------------ economy & upgrades
-    def choose_team_actions(self, spawn_blocked, home_dist, in_turret, ore_cells, coin_cells, frontier_count):
+    def choose_team_actions(
+        self,
+        spawn_blocked,
+        home_dist,
+        in_turret,
+        ore_cells,
+        coin_cells,
+        frontier_count,
+        prey_idx,
+        prey_bank,
+        prey_armor_lv,
+        prey_weapon_lv,
+        drainable,
+        bank=None,
+    ):
         team_cmds = []
         rem = self.max_turns - self.turn
-        bank = self.players[self.me]["bank"]
+        if bank is None:
+            bank = self.players[self.me]["bank"]
         dr = self.cfg["deposit_range"]
         hx, hy = self.home
         n_rovers = len(self.my_rovers)
@@ -394,12 +437,24 @@ class Bot:
             self.coins[ci] for ci in coin_cells if home_dist[ci] <= 18
         )
 
-        # 1. Upgrades (ROI DRILL/CARGO + reactive ARMOR/WEAPON)
+        # 1. Upgrades (DRILL 1 -> WEAPON/ARMOR Eliminator edge -> CARGO/DRILL scaling)
         chosen_upgrade = None
         max_lv = self.cfg["max_level"]
         drill_lv = self.level("DRILL")
+        cargo_lv = self.level("CARGO")
+        armor_lv = self.level("ARMOR")
+        weapon_lv = self.level("WEAPON")
 
-        if drill_lv < max_lv and rem >= 50:
+        combat_up_stage = (
+            prey_idx >= 0
+            and counts["MINER"] >= 3
+            and drill_lv >= 1
+            and rem >= 60
+            and (weapon_lv < 2 or armor_lv < 2)
+            and (counts["STANDARD"] >= 3 or self.enemy_turns >= 2 or prey_bank < 900)
+        )
+
+        if drill_lv < max_lv and rem >= 50 and (not combat_up_stage or drill_lv == 0):
             up_cost = self.upgrade_cost(drill_lv + 1)
             mine_bonus = (
                 counts["MINER"] * (self.cfg["up_mine"] * self.stat("MINER", "mine") / 100.0)
@@ -411,7 +466,36 @@ class Bot:
                 if est_gain > up_cost * 1.4 and (total_ore > up_cost * 1.6 or rem > 100):
                     chosen_upgrade = "DRILL"
 
-        cargo_lv = self.level("CARGO")
+        under_pressure = self.enemy_turns >= 3 and (self.combat_pressure >= 4.0 or self.losses >= 2)
+        if (
+            chosen_upgrade is None
+            and (under_pressure or combat_up_stage)
+            and counts["STANDARD"] >= 2
+            and n_rovers >= 4
+            and (total_ore > 300 or prey_bank < 700)
+            and rem >= 55
+        ):
+            want_armor = armor_lv <= weapon_lv if self.losses >= 2 else armor_lv < weapon_lv
+            order = ("ARMOR", "WEAPON") if want_armor else ("WEAPON", "ARMOR")
+            enemy_has_combat_tech = (
+                prey_armor_lv >= 2
+                or prey_weapon_lv >= 2
+                or (self.losses >= 3 and (prey_armor_lv >= 1 or prey_weapon_lv >= 1))
+            )
+            cap = min(
+                COMBAT_UP_MAX_LV_RICH if (enemy_has_combat_tech and bank >= 700 and self.combat_pressure >= 8.0) else COMBAT_UP_MAX_LV,
+                max_lv,
+            )
+            for up in order:
+                lv = self.level(up)
+                if lv >= cap:
+                    continue
+                up_cost = self.upgrade_cost(lv + 1)
+                reserve = 120 if combat_up_stage else COMBAT_UP_RESERVE
+                if bank >= up_cost + reserve:
+                    chosen_upgrade = up
+                    break
+
         if chosen_upgrade is None and cargo_lv < max_lv and rem >= 60 and drill_lv >= 1:
             up_cost = self.upgrade_cost(cargo_lv + 1)
             if bank >= up_cost and n_rovers >= 5 and median_ore_d >= 6:
@@ -421,31 +505,17 @@ class Bot:
                 if est_cargo > up_cost * 1.45 and total_ore > up_cost * 1.9:
                     chosen_upgrade = "CARGO"
 
-        armor_lv = self.level("ARMOR")
-        weapon_lv = self.level("WEAPON")
-        under_pressure = self.enemy_turns >= 3 and (self.combat_pressure >= 4.0 or self.losses >= 2)
-        if (
-            chosen_upgrade is None
-            and under_pressure
-            and counts["STANDARD"] >= 3
-            and n_rovers >= 5
-            and total_ore > 400
-            and rem >= 70
-        ):
-            want_armor = armor_lv <= weapon_lv if self.losses >= 2 else armor_lv < weapon_lv
-            order = ("ARMOR", "WEAPON") if want_armor else ("WEAPON", "ARMOR")
-            cap = min(
-                COMBAT_UP_MAX_LV_RICH if (bank >= 700 and self.combat_pressure >= 8.0) else COMBAT_UP_MAX_LV,
-                max_lv,
+        if chosen_upgrade is None and drill_lv < max_lv and rem >= 50:
+            up_cost = self.upgrade_cost(drill_lv + 1)
+            mine_bonus = (
+                counts["MINER"] * (self.cfg["up_mine"] * self.stat("MINER", "mine") / 100.0)
+                + counts["STANDARD"] * (self.cfg["up_mine"] * self.stat("STANDARD", "mine") / 100.0)
+                + counts["SCOUT"] * (self.cfg["up_mine"] * self.stat("SCOUT", "mine") / 100.0)
             )
-            for up in order:
-                lv = self.level(up)
-                if lv >= cap:
-                    continue
-                up_cost = self.upgrade_cost(lv + 1)
-                if bank >= up_cost + COMBAT_UP_RESERVE:
-                    chosen_upgrade = up
-                    break
+            est_gain = rem * 0.38 * mine_bonus
+            if (counts["MINER"] + counts["STANDARD"] >= 4 or drill_lv >= 1) and bank >= up_cost:
+                if est_gain > up_cost * 1.4 and (total_ore > up_cost * 1.6 or rem > 100):
+                    chosen_upgrade = "DRILL"
 
         sensor_lv = self.level("SENSOR")
         if (
@@ -461,14 +531,17 @@ class Bot:
             if bank >= up_cost + 300:
                 chosen_upgrade = "SENSOR"
 
-        # 2. Spawns (strict payback check & congestion gate)
+        # 2. Spawns (3 MINER core first, then Hunter-Raider STANDARD surge)
         chosen_spawn = None
         queued_near_home = sum(
             1 for r in self.my_rovers
             if r["cargo"] > 0 and abs(r["x"] - hx) + abs(r["y"] - hy) > dr and home_dist[r["idx"]] <= 7
         )
         if not spawn_blocked and n_rovers < max_rovers and queued_near_home < 6:
-            max_useful = max(4, min(max_rovers, (total_ore + frontier_count * 28) // 140 + 2))
+            max_useful = max(
+                4,
+                min(max_rovers, (total_ore + frontier_count * 28) // 140 + 2 + (6 if prey_idx >= 0 else 0)),
+            )
 
             def est_payback(cls_name):
                 c_cost = self.cost(cls_name)
@@ -488,13 +561,14 @@ class Bot:
                 mine_turns = (cap + rate - 1) // rate
                 travel = max(3, nearest_ore_d + n_rovers // 7)
                 usable = rem - 3
-                if usable <= travel + 4 or (total_ore < 110 and frontier_count == 0):
+                std_allowed_on_depleted = cls_name == "STANDARD" and prey_idx >= 0 and rem >= 55 and bank >= 220
+                if usable <= travel + 4 or (total_ore < 110 and frontier_count == 0 and not std_allowed_on_depleted):
                     return -1.0
                 exp = (usable / (2 * travel + mine_turns)) * cap * 0.85
                 if cls_name == "SCOUT":
                     exp += (130.0 if (counts["SCOUT"] == 0 and rem >= 80) else 0.0) + nearby_coins * 0.5
-                if cls_name == "STANDARD" and self.combat_pressure >= 3.5 and rem >= 55:
-                    exp += 55.0
+                if cls_name == "STANDARD" and prey_idx >= 0 and rem >= 45 and counts["MINER"] >= 3 and (total_ore >= 140 or bank >= 220):
+                    exp += 65.0 + (65.0 if drainable else 0.0)
                 return exp - c_cost
 
             candidates = []
@@ -507,11 +581,20 @@ class Bot:
                 miner_sc = est_payback("MINER")
                 std_sc = est_payback("STANDARD")
                 carrier_sc = est_payback("CARRIER")
-                desired_ratio = 2 if self.combat_pressure >= 5.5 else (3 if self.combat_pressure >= 3.0 else 4)
-                if counts["STANDARD"] * desired_ratio < counts["MINER"] and (self.combat_pressure >= 1.5 or counts["MINER"] >= 4):
-                    std_sc += 75.0 if self.combat_pressure >= 5.5 else 55.0
                 if counts["MINER"] < 3:
-                    miner_sc += 30.0
+                    miner_sc += 120.0
+                else:
+                    eco_surge = drill_lv >= 2 and (weapon_lv >= 1 or bank >= 600)
+                    target_army = (
+                        (min(18, 9 + weapon_lv * 3 + armor_lv * 2) if eco_surge else min(12, 6 + armor_lv * 2))
+                        if (prey_idx >= 0 and rem >= 45)
+                        else 2
+                    )
+                    keep_late_floor = rem < 65 and counts["STANDARD"] >= 6 and bank < 240
+                    if counts["STANDARD"] < target_army and not keep_late_floor and (total_ore >= 120 or bank >= 220):
+                        std_sc += (180.0 if prey_bank < 400 else (150.0 if eco_surge else 120.0)) + (30.0 if self.combat_pressure >= 4.0 else 0.0)
+                    if counts["MINER"] >= (6 if eco_surge else 5) and prey_idx >= 0:
+                        miner_sc -= 45.0
                 candidates.append(("MINER", miner_sc))
                 candidates.append(("STANDARD", std_sc))
                 candidates.append(("CARRIER", carrier_sc))
@@ -529,7 +612,9 @@ class Bot:
         if chosen_upgrade is not None:
             up_cost = self.upgrade_cost(self.level(chosen_upgrade) + 1)
             if chosen_spawn is not None and bank < up_cost + self.cost(chosen_spawn):
-                if chosen_upgrade == "DRILL" and counts["MINER"] + counts["STANDARD"] >= 4:
+                if (chosen_upgrade == "DRILL" and counts["MINER"] + counts["STANDARD"] >= 4) or (
+                    combat_up_stage and chosen_upgrade == "WEAPON"
+                ):
                     chosen_spawn = None
                 else:
                     chosen_upgrade = None
@@ -556,9 +641,45 @@ class Bot:
         dr = self.cfg["deposit_range"]
         atk_range = self.cfg["attack_range"]
         xfer_range = self.cfg["transfer_range"]
+        turret_dmg = self.cfg.get("turret_damage", 10)
+        raid_rate = self.cfg.get("raid_rate", 25)
+        min_spawn = min(self.cost(c) for c in ("STANDARD", "MINER", "CARRIER", "SCOUT"))
         hx, hy = self.home
 
+        # Select primary opponent to eliminate from the game
+        prey_idx = -1
+        prey_score = INF
+        for q, pl in self.players.items():
+            if q == self.me or pl.get("alive", 0) != 1:
+                continue
+            vx, vy = self.vaults[q]
+            lvs = pl["levels"]
+            sc = pl["bank"] + lvs.get("ARMOR", 0) * 160 + lvs.get("WEAPON", 0) * 180 + dist((hx, hy), (vx, vy)) * 2
+            if sc < prey_score:
+                prey_score = sc
+                prey_idx = q
+
+        prey_bank = self.players[prey_idx]["bank"] if prey_idx >= 0 else INF
+        evx, evy = self.vaults[prey_idx] if prey_idx >= 0 else (-1, -1)
+        ev_idx = evy * self.W + evx if prey_idx >= 0 else -1
+        prey_armor_lv = self.level("ARMOR", prey_idx) if prey_idx >= 0 else 0
+        prey_weapon_lv = self.level("WEAPON", prey_idx) if prey_idx >= 0 else 0
+
         in_turret = self.turret_mask()
+        in_other_turret = self.turret_mask(prey_idx) if prey_idx >= 0 else in_turret
+        prey_turret_zone = [False] * self.N
+        if prey_idx >= 0:
+            tr = self.cfg["turret_range"]
+            for dy in range(-tr, tr + 1):
+                ny = evy + dy
+                if not (0 <= ny < self.H):
+                    continue
+                rem_dx = tr - abs(dy)
+                for dx in range(-rem_dx, rem_dx + 1):
+                    nx = evx + dx
+                    if 0 <= nx < self.W:
+                        prey_turret_zone[ny * self.W + nx] = True
+
         home_dist = self.compute_home_dist(in_turret)
 
         blocked_mask = [False] * self.N
@@ -612,6 +733,30 @@ class Bot:
                     if unk > 0:
                         ix, iy = i % self.W, i // self.W
                         frontier_cells.append((i, unk, abs(ix - cx) + abs(iy - cy)))
+
+        counts = {"STANDARD": 0, "MINER": 0, "CARRIER": 0, "SCOUT": 0}
+        for r in self.my_rovers:
+            counts[r["cls"]] += 1
+        n_rovers = len(self.my_rovers)
+        armor_lv = self.level("ARMOR")
+        weapon_lv = self.level("WEAPON")
+
+        prey_threatening = any(abs(e["x"] - hx) + abs(e["y"] - hy) <= 10 for e in self.enemies)
+        core_eco_ready = counts["MINER"] >= 3 or (self.turn >= 45 and n_rovers >= 5)
+        hunt_ready = prey_idx >= 0 and (core_eco_ready or (prey_bank < min_spawn and self.turn >= 30 and counts["STANDARD"] >= 3))
+        healthy_std_count = sum(
+            1 for r in self.my_rovers if r["cls"] == "STANDARD" and r["hp"] > turret_dmg * 3 + 12
+        )
+        drainable = prey_bank <= max(700, rem * raid_rate * 1.4)
+        siege_ready = (
+            prey_idx >= 0
+            and core_eco_ready
+            and (
+                (healthy_std_count >= 4 and (weapon_lv >= 1 or counts["STANDARD"] >= 5))
+                or (prey_bank < 200 and healthy_std_count >= 2 and self.turn >= 30)
+                or (healthy_std_count >= 3 and (weapon_lv > prey_weapon_lv or armor_lv > prey_armor_lv) and self.turn >= 35)
+            )
+        )
 
         def move_by_dir(r, dname):
             if r["stuck"] or dname not in DIRS:
@@ -717,10 +862,15 @@ class Bot:
             acted.add(r["id"])
             enemy_hp_left[e["id"]] -= self.atk_dmg(r["cls"])
 
-        # Pass 1A: Guaranteed kills prioritized by cost + 2*cargo + proximity to home vault
+        # Pass 1A: Guaranteed kills sorted by cost + cargo + prey + proximity to home vault
         sorted_enemies = sorted(
             self.enemies,
-            key=lambda e: -(self.cost(e["cls"]) + e["cargo"] * 2 + (120 if dist((e["x"], e["y"]), self.home) <= 6 else 0)),
+            key=lambda e: -(
+                self.cost(e["cls"])
+                + e["cargo"] * 2
+                + (50 if e["owner"] == prey_idx else 0)
+                + (120 if dist((e["x"], e["y"]), self.home) <= 6 else 0)
+            ),
         )
         for e in sorted_enemies:
             attackers = sorted(reach(e), key=lambda r: -self.atk_dmg(r["cls"]))
@@ -732,16 +882,21 @@ class Bot:
                     break
                 fire_at(r, e)
 
-        # Pass 1B: Favorable chip damage by STANDARD rovers (skip already-dead targets)
+        # Pass 1B: Aggressive chip fire by STANDARD (safe or finishing)
         for e in sorted((x for x in self.enemies if enemy_hp_left[x["id"]] > 0), key=lambda x: enemy_hp_left[x["id"]]):
             retaliation = self.atk_dmg(e["cls"], e["owner"])
-            near_home = dist((e["x"], e["y"]), self.home) <= 5
+            near_home_or_prey = (
+                dist((e["x"], e["y"]), self.home) <= 5
+                or (evx >= 0 and dist((e["x"], e["y"]), (evx, evy)) <= 3)
+            )
             for r in reach(e):
                 if enemy_hp_left[e["id"]] <= 0:
                     break
-                finishes = enemy_hp_left[e["id"]] <= self.atk_dmg(r["cls"])
-                healthy = r["hp"] > retaliation * 2 or finishes
-                if r["cls"] == "STANDARD" and healthy and (r["cargo"] <= 35 or near_home):
+                my_dmg = self.atk_dmg(r["cls"])
+                ehp_rem = enemy_hp_left[e["id"]]
+                finishes = ehp_rem <= my_dmg
+                healthy = r["hp"] > retaliation * 2 or finishes or (e["cls"] != "STANDARD" and r["hp"] > retaliation)
+                if r["cls"] == "STANDARD" and healthy and (r["cargo"] <= 45 or near_home_or_prey or ehp_rem <= my_dmg * 2):
                     fire_at(r, e)
 
         # ---- Phase 2: Endgame forced return
@@ -888,15 +1043,37 @@ class Bot:
             if r["cargo"] > 0:
                 go_home(r, pf)
 
-        # ---- Phase 5: Miners & Standard Rovers
+        # ---- Phase 5: Miners & Elimination Hunter-Raiders (STANDARD)
         stationary_carriers = [
             c for c in self.my_rovers
             if c["cls"] == "CARRIER" and c["id"] not in moved_set and c["cargo"] < self.cargo_cap("CARRIER")
         ]
+        carrier_room_left = {c["id"]: self.cargo_cap("CARRIER") - c["cargo"] for c in stationary_carriers}
         workers = sorted(
             (r for r in self.my_rovers if r["id"] not in acted),
             key=lambda r: (0 if r["cargo"] >= self.cargo_cap(r["cls"]) else 1, home_dist[r["idx"]], -r["cargo"]),
         )
+
+        # Designate up to 2 healthy Raiders closest to prey vault to break defense & hold (evx, evy)
+        designated_raider_ids = set()
+        patrol_reserved = [False] * self.N
+        raider_assigned = ev_idx >= 0 and any(mr["cls"] == "STANDARD" and mr["idx"] == ev_idx for mr in self.my_rovers)
+        if siege_ready and ev_idx >= 0:
+            raider_cands = []
+            std_cap = self.cargo_cap("STANDARD")
+            for mr in self.my_rovers:
+                if mr["id"] in acted or mr["stuck"] or mr["cls"] != "STANDARD":
+                    continue
+                if mr["hp"] <= turret_dmg * 3 + 12 or mr["cargo"] >= std_cap:
+                    continue
+                if prey_bank >= min_spawn and std_cap - mr["cargo"] < min(20, raid_rate):
+                    continue
+                raider_cands.append((abs(mr["x"] - evx) + abs(mr["y"] - evy), mr["id"]))
+            raider_cands.sort()
+            slots = 1 if raider_assigned else 2
+            for _, rid in raider_cands[:slots]:
+                designated_raider_ids.add(rid)
+
         for r in workers:
             if r["id"] in acted:
                 continue
@@ -906,19 +1083,36 @@ class Bot:
             rate = self.mine_rate(cls)
             room = cap - r["cargo"]
 
-            # Survival retreat for non-STANDARD and battered STANDARD units
-            local_threat = threat_at[ri]
-            low_hp_std = cls == "STANDARD" and r["hp"] < r["max_hp"] * LOW_HP_FRAC and r["hp"] <= local_threat * 2
+            # Survival retreat for battered rovers & raiders under turret/combat fire
+            local_threat = threat_at[ri] + (turret_dmg if prey_turret_zone[ri] else 0)
+            low_hp_std = (
+                cls == "STANDARD"
+                and (r["hp"] < r["max_hp"] * LOW_HP_FRAC or (prey_turret_zone[ri] and r["hp"] <= turret_dmg * 2 + 10))
+                and r["hp"] <= local_threat * 2
+            )
             if local_threat > 0 and (
                 low_hp_std or (cls != "STANDARD" and (r["hp"] <= local_threat * 2 or r["cargo"] >= 18 or local_threat >= 20))
             ):
                 if go_home(r):
                     continue
                 for dname, ni in self.adj4[ri]:
-                    if self.tile[ni] not in ("#", "H") and not blocked_mask[ni] and not in_turret[ni] and threat_at[ni] < local_threat:
+                    if self.tile[ni] not in ("#", "H") and not blocked_mask[ni] and not in_turret[ni] and threat_at[ni] < threat_at[ri]:
                         move_by_dir(r, dname)
                         break
                 if r["id"] in acted:
+                    continue
+
+            # Park on prey's vault to steal raid_rate and block opponent spawns
+            if (
+                cls == "STANDARD"
+                and ri == ev_idx
+                and prey_idx >= 0
+                and r["hp"] > turret_dmg * 2 + 10
+                and ((prey_bank > 0 and room > 0) or prey_bank < min_spawn or threat_at[ri] == 0)
+            ):
+                if not (room <= 0 and prey_bank >= min_spawn):
+                    acted.add(r["id"])
+                    raider_assigned = True
                     continue
 
             # Hand off cargo to stationary Carrier
@@ -927,18 +1121,30 @@ class Bot:
                     (
                         c for c in stationary_carriers
                         if dist((r["x"], r["y"]), (c["x"], c["y"])) <= xfer_range
-                        and self.cargo_cap("CARRIER") - c["cargo"] >= min(20, r["cargo"])
+                        and carrier_room_left.get(c["id"], 0) >= min(20, r["cargo"])
                     ),
                     None,
                 )
                 if buddy is not None:
                     cmds.append(f"T {r['id']} {buddy['id']}")
+                    carrier_room_left[buddy["id"]] = max(0, carrier_room_left.get(buddy["id"], 0) - r["cargo"])
                     acted.add(r["id"])
                     continue
 
-            if r["cargo"] >= cap or (r["cargo"] > 0 and room < max(3, int(rate * 0.55))):
+            is_designated_raider = r["id"] in designated_raider_ids
+            if r["cargo"] >= cap or (not is_designated_raider and r["cargo"] > 0 and room < max(3, int(rate * 0.55))):
                 if go_home(r):
                     continue
+
+            avoid_d = danger_mask if cls != "STANDARD" else None
+            can_enter_prey_turret = (
+                cls == "STANDARD"
+                and siege_ready
+                and r["hp"] > turret_dmg * 3 + 12
+                and ((room > 0 or prey_bank < min_spawn) if is_designated_raider else r["cargo"] < int(cap * 0.85))
+            )
+            unit_turret_mask = in_other_turret if can_enter_prey_turret else in_turret
+            soft_turret = prey_turret_zone if can_enter_prey_turret else None
 
             if past_budget():
                 if not r["stuck"] and r["cargo"] > 0 and go_home(r):
@@ -948,19 +1154,144 @@ class Bot:
                     acted.add(r["id"])
                 continue
 
-            avoid_d = danger_mask if cls != "STANDARD" else None
-            pf = self.path_field(ri, blocked_mask, in_turret, avoid_d, None)
+            pf = self.path_field(ri, blocked_mask, unit_turret_mask, avoid_d, soft_turret)
+
+            # Vanguard Raiders drive straight onto prey's vault (or clear blockers on ev_idx)
+            if not r["stuck"] and is_designated_raider and ev_idx >= 0 and can_enter_prey_turret:
+                if not raider_assigned and not blocked_mask[ev_idx] and self.tile[ev_idx] not in ("#", "H"):
+                    if pick_from_scores(r, [(ev_idx, 340.0)], pf):
+                        raider_assigned = True
+                        continue
+                elif blocked_mask[ev_idx]:
+                    adj_vault = [
+                        (ni, 310.0)
+                        for _, ni in self.adj4[ev_idx]
+                        if not blocked_mask[ni] and self.tile[ni] not in ("#", "H") and not unit_turret_mask[ni]
+                    ]
+                    if adj_vault and pick_from_scores(r, adj_vault, pf):
+                        continue
 
             if not r["stuck"] and room > 0 and coin_cells:
+                c_rad = 4 if (cls == "STANDARD" and hunt_ready) else 12
                 coin_sc = [
                     (ci, min(self.coins[ci], room) * 5.0)
                     for ci in coin_cells
                     if not blocked_mask[ci] and not coin_reserved[ci]
                     and (avoid_d is None or not avoid_d[ci])
-                    and dist((r["x"], r["y"]), self.xy(ci)) <= 12
+                    and dist((r["x"], r["y"]), self.xy(ci)) <= c_rad
                 ]
                 if pick_from_scores(r, coin_sc, pf, mark_coin=True):
                     continue
+
+            # Local base defense even before full hunt_ready
+            if not r["stuck"] and cls == "STANDARD" and prey_threatening and r["cargo"] < int(cap * 0.75) and r["hp"] >= r["max_hp"] * LOW_HP_FRAC:
+                def_sc = []
+                for e in self.enemies:
+                    if abs(e["x"] - hx) + abs(e["y"] - hy) > 10:
+                        continue
+                    for _, ni in self.adj4[e["idx"]]:
+                        if not blocked_mask[ni] and self.tile[ni] not in ("#", "H") and not in_turret[ni]:
+                            def_sc.append((ni, 180.0 + e["cargo"] * 2.0))
+                if def_sc and pick_from_scores(r, def_sc, pf):
+                    continue
+
+            # Elimination Nature: hunt visible prey, track sightings, seize vault, sweep survivors
+            if not r["stuck"] and cls == "STANDARD" and hunt_ready and r["cargo"] < int(cap * 0.85) and r["hp"] >= r["max_hp"] * LOW_HP_FRAC:
+                hunt_sc = []
+                for e in self.enemies:
+                    if unit_turret_mask[e["idx"]]:
+                        continue
+                    is_prey = 1 if e["owner"] == prey_idx else 0
+                    cls_val = 90 if e["cls"] == "MINER" else (65 if e["cls"] == "CARRIER" else 35)
+                    base_hunt = float(165 + is_prey * 75 + cls_val + e["cargo"] * 3 + max(0, e["max_hp"] - e["hp"]))
+                    for _, ni in self.adj4[e["idx"]]:
+                        if not blocked_mask[ni] and self.tile[ni] not in ("#", "H") and not unit_turret_mask[ni]:
+                            hunt_sc.append((ni, base_hunt))
+                if hunt_sc and pick_from_scores(r, hunt_sc, pf):
+                    continue
+
+                if self.enemy_sightings:
+                    sight_sc = []
+                    for sx, sy, _, _, s_cargo, t_seen in self.enemy_sightings.values():
+                        si = sy * self.W + sx
+                        if not blocked_mask[si] and self.tile[si] not in ("#", "H") and not unit_turret_mask[si]:
+                            sight_sc.append((si, float(135 + s_cargo * 2 - (self.turn - t_seen) * 6)))
+                    if sight_sc and pick_from_scores(r, sight_sc, pf):
+                        continue
+
+                if (
+                    can_enter_prey_turret
+                    and not raider_assigned
+                    and ev_idx >= 0
+                    and not blocked_mask[ev_idx]
+                    and self.tile[ev_idx] not in ("#", "H")
+                    and (prey_bank > 0 or not self.enemies)
+                ):
+                    if pick_from_scores(r, [(ev_idx, 260.0)], pf):
+                        raider_assigned = True
+                        continue
+
+                if raider_assigned or prey_bank < min_spawn or siege_ready:
+                    if frontier_cells:
+                        dist_arr, first_dir = pf
+                        best_f_idx = None
+                        best_f_val = -INF
+                        for fi, unk, _ in frontier_cells:
+                            if blocked_mask[fi] or unit_turret_mask[fi] or patrol_reserved[fi]:
+                                continue
+                            d = dist_arr[fi]
+                            if d >= INF or first_dir[fi] is None:
+                                continue
+                            fx, fy = fi % self.W, fi // self.W
+                            near_enemy_side = max(0, 40 - (abs(fx - evx) + abs(fy - evy))) if evx >= 0 else 0
+                            v = (65.0 + unk * 10.0 + near_enemy_side) / (d + 2)
+                            if v > best_f_val:
+                                best_f_val = v
+                                best_f_idx = fi
+                        if best_f_idx is not None:
+                            patrol_reserved[best_f_idx] = True
+                            if move_by_dir(r, first_dir[best_f_idx]):
+                                continue
+
+                    dist_arr, first_dir = pf
+                    best_s_idx = None
+                    best_s_val = -INF
+                    for ci in range(self.N):
+                        if blocked_mask[ci] or patrol_reserved[ci] or unit_turret_mask[ci]:
+                            continue
+                        t = self.tile[ci]
+                        if t in ("#", "H", "?") or dist_arr[ci] >= INF or first_dir[ci] is None:
+                            continue
+                        age = self.turn - self.last_seen_turn[ci]
+                        if age < 6:
+                            continue
+                        x, y = ci % self.W, ci // self.W
+                        near_enemy_side = max(0, 30 - (abs(x - evx) + abs(y - evy))) if evx >= 0 else 0
+                        sc = age * 3.5 + near_enemy_side + (15.0 if self.ore[ci] > 0 else 0.0)
+                        v = sc / (dist_arr[ci] + 2)
+                        if v > best_s_val:
+                            best_s_val = v
+                            best_s_idx = ci
+                    if best_s_idx is not None and best_s_val > 0:
+                        patrol_reserved[best_s_idx] = True
+                        if move_by_dir(r, first_dir[best_s_idx]):
+                            continue
+
+                if ev_idx >= 0:
+                    siege_ring = []
+                    for dy in range(-4, 5):
+                        ny = evy + dy
+                        if not (0 <= ny < self.H):
+                            continue
+                        for dx in range(-4, 5):
+                            nx = evx + dx
+                            md = abs(dx) + abs(dy)
+                            if 0 <= nx < self.W and 0 < md <= 4:
+                                ci = ny * self.W + nx
+                                if not blocked_mask[ci] and self.tile[ci] not in ("#", "H") and not unit_turret_mask[ci]:
+                                    siege_ring.append((ci, float(140 - md * 12)))
+                    if siege_ring and pick_from_scores(r, siege_ring, pf):
+                        continue
 
             here_ore = self.ore[ri]
             if rate > 0 and room > 0 and here_ore > 0 and (self.tile[ri] != "~" or here_ore >= rate):
@@ -989,21 +1320,6 @@ class Bot:
             if r["cargo"] > 0 and go_home(r, pf):
                 continue
 
-            # Active STANDARD interception for loaded or nearby threats before general exploration
-            if cls == "STANDARD" and self.enemies and r["hp"] >= r["max_hp"] * 0.35:
-                hunt_sc = []
-                for e in self.enemies:
-                    if in_turret[e["idx"]]:
-                        continue
-                    if e["cargo"] < 15 and dist((e["x"], e["y"]), self.home) > 12:
-                        continue
-                    for _, ni in self.adj4[e["idx"]]:
-                        if not blocked_mask[ni] and self.tile[ni] not in ("#", "H") and not in_turret[ni]:
-                            hunt_sc.append((ni, 95.0 + e["cargo"] * 2.0))
-                            break
-                if hunt_sc and pick_from_scores(r, hunt_sc, pf):
-                    continue
-
             if frontier_cells:
                 exp_sc = [
                     (fi, 28.0 + unk * 9.0 - cd * 0.45)
@@ -1011,20 +1327,6 @@ class Bot:
                     if not blocked_mask[fi] and (avoid_d is None or not avoid_d[fi])
                 ]
                 if pick_from_scores(r, exp_sc, pf):
-                    continue
-
-            if cls == "STANDARD" and self.enemies and r["hp"] >= r["max_hp"] * 0.35:
-                hunt_sc = []
-                for e in self.enemies:
-                    if in_turret[e["idx"]]:
-                        continue
-                    if r["hp"] < r["max_hp"] * 0.6 and e["cargo"] < 15 and dist((e["x"], e["y"]), self.home) > 12:
-                        continue
-                    for _, ni in self.adj4[e["idx"]]:
-                        if not blocked_mask[ni] and self.tile[ni] not in ("#", "H") and not in_turret[ni]:
-                            hunt_sc.append((ni, 80.0 + e["cargo"] * 2.0))
-                            break
-                if hunt_sc and pick_from_scores(r, hunt_sc, pf):
                     continue
 
         # ---- Phase 5.5: Vault deadlock, cycle rotation & spawn clearing
@@ -1070,9 +1372,10 @@ class Bot:
                     dname = first_dir[best_target]
                     dx, dy = DIRS[dname]
                     ni = (r["y"] + dy) * self.W + (r["x"] + dx)
-                    if not blocked_mask[ni]:
+                    pe = self.portals.get(ni)
+                    if not blocked_mask[ni] and (pe is None or not blocked_mask[pe]):
                         move_by_dir(r, dname)
-                    else:
+                    elif pe is None:
                         desired[r["id"]] = (r, dname, ni)
 
         visited_cyc = set()
@@ -1111,7 +1414,20 @@ class Bot:
 
         spawn_blocked = blocked_mask[self.home_idx]
         cmds.extend(
-            self.choose_team_actions(spawn_blocked, home_dist, in_turret, ore_cells, coin_cells, len(frontier_cells))
+            self.choose_team_actions(
+                spawn_blocked,
+                home_dist,
+                in_turret,
+                ore_cells,
+                coin_cells,
+                len(frontier_cells),
+                prey_idx,
+                prey_bank,
+                prey_armor_lv,
+                prey_weapon_lv,
+                drainable,
+                bank=bank,
+            )
         )
         return cmds
 
@@ -1146,29 +1462,29 @@ export interface StrategySection {
 export const BOT_STRATEGY_SECTIONS: StrategySection[] = [
   {
     id: "memory",
-    title: "Persistent Fog-of-War & Safety Map",
-    summary: "Retains terrain, ore, coins, known mines, portal exits, and sensor-verified safe cells across turns.",
+    title: "Persistent Fog-of-War & Sighting Tracker",
+    summary: "Retains terrain, ore, coins, known mines, portal exits, tile freshness, and fleeing enemy sightings across turns.",
     details: [
-      "Marks every cell stepped onto without detonation, sensed inside sensor radius, or cleared by R scans as verified safe.",
-      "Precomputes flat-array 4-neighbor adjacency tables and adaptive turn_ms budget guards with deterministic fallback."
+      "Marks every stepped cell, sensor radius, and R-scan sweep as verified safe while logging last_seen_turn per tile.",
+      "Caches last-seen enemy positions up to 12 turns so hunters pursue retreating targets into fog-of-war."
     ]
   },
   {
     id: "pathing",
-    title: "Portal-Exact, Oil & Turret Pathfinding",
-    summary: "Bucketed Dijkstra shortest-time routing matching exact engine portal warps, oil delays, and turret exclusions.",
+    title: "Portal-Exact, Oil & Siege Pathfinding",
+    summary: "Bucketed Dijkstra shortest-time routing matching exact engine portal warps, oil delays, and selective turret entry.",
     details: [
       "Resolves portal entry -> partner warp landings atomically without false standing-portal firstDir bugs.",
-      "Expands enemy threat masks over configurable attack_range for Miners, Carriers, and Scouts."
+      "Enables healthy STANDARD Vanguard Raiders to bypass prey vault turret masks while all workers avoid turret zones."
     ]
   },
   {
-    id: "roles",
-    title: "Specialized Fleet & Ore Reservation",
-    summary: "Coordinates Miners, Carriers, Scouts, and Standard escorts with partial ore reservation and post-move transfers.",
+    id: "eliminator",
+    title: "Eliminator Nature: Vault Siege & Raid",
+    summary: "Targets the weakest alive rival (prey_idx) to drain their bank (25/turn), block respawns, and sweep survivors.",
     details: [
-      "Subtracts expected mining yield per assigned rover so multiple miners naturally split across rich ore clusters.",
-      "Scouts explore fog frontiers, scan unverified sectors with R, and scoop high-value dropped coins."
+      "Dispatches up to 2 healthy STANDARD Raiders onto the enemy vault tile to siphon coins and deny Step-10 spawns.",
+      "Sweeps unseen frontier and stale cells once siege_ready so lone hidden enemy rovers cannot escape elimination."
     ]
   },
   {
@@ -1176,7 +1492,7 @@ export const BOT_STRATEGY_SECTIONS: StrategySection[] = [
     title: "Focus-Fire Kills & Survival Retreat",
     summary: "Two-pass focus-fire combat guarantees lethal takedowns first, then chips safely without overkill.",
     details: [
-      "Pass 1A coordinates multi-rover lethal damage prioritized by target cost, carried cargo, and home proximity.",
+      "Pass 1A coordinates multi-rover lethal damage prioritized by cost, carried cargo, prey ownership, and vault proximity.",
       "Pass 1B applies STANDARD chip damage safely with dead-target early exit; battered units below 40% HP fall back."
     ]
   },
@@ -1191,11 +1507,11 @@ export const BOT_STRATEGY_SECTIONS: StrategySection[] = [
   },
   {
     id: "economy",
-    title: "ROI Spawns & Loss-Reactive Armor/Weapon",
-    summary: "Invests in rovers and DRILL/CARGO upgrades only when payback clears before max_turns, plus attrition-gated combat upgrades.",
+    title: "Miner Core -> Weapon/Armor Surge",
+    summary: "Builds a 3-5 MINER + DRILL 1 eco engine, then accelerates WEAPON/ARMOR upgrades and STANDARD hunter squads.",
     details: [
-      "Tracks disappeared rovers (losses) and combat pressure to prioritize ARMOR before WEAPON when under fire.",
-      "Reserves 220 rebuild coins after combat upgrades and enforces an endgame return cutoff."
+      "Tracks disappeared rovers (losses) and enemy combat levels to cap Lv3 combat upgrades strictly when contested.",
+      "Enforces a strict endgame return cutoff and bank-floor safeguard on depleted maps."
     ]
   }
 ];

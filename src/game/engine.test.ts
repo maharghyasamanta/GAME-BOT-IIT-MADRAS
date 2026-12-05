@@ -227,3 +227,71 @@ test('MatchSession isolates throwing bots without crashing the match', () => {
     console.error = origErr;
   }
 });
+
+test('LegendBot Eliminator nature sieges enemy vault and eliminates opponent out of the game', () => {
+  const bot = createBotController('legend');
+  assert.equal((bot as unknown as { nature?: string }).nature, 'ELIMINATOR');
+
+  // Verify Legend eliminates opponents via combat + vault drain in official tournament maps
+  const m01 = TOURNAMENT_MAPS.find((m) => m.id === 'm01')!;
+  const resM01 = runMatch(m01.id, createDefaultConfig({ width: m01.width, height: m01.height }), m01.seed, [
+    createBotController('legend'),
+    createBotController('conquest_heuristic'),
+  ]);
+  assert.equal(resM01.winner, 0);
+  assert.equal(resM01.finalPlayers[1].eliminated, true, 'Legend should wipe out Conquest Heuristic on m01');
+  assert.ok(resM01.finalPlayers[0].raided > 0, 'Legend should siphon coins by raiding the opponent vault');
+
+  // Verify unit-level vault raid holding & breach under turret range
+  const cfg = createDefaultConfig({ width: 12, height: 12, raid_rate: 25, turret_damage: 10, turret_range: 2 });
+  const N = 144;
+  const rock = new Uint8Array(N);
+  const hazard = new Uint8Array(N);
+  const oil = new Uint8Array(N);
+  const ore = new Int32Array(N);
+  const coins = new Int32Array(N);
+  const portalAt = new Int32Array(N).fill(-1);
+  const vis = new Uint8Array(N).fill(1);
+  const sen = new Uint8Array(N).fill(1);
+  const rev = new Uint8Array(N);
+  const view: BotPerception = {
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 55,
+    config: cfg,
+    vaults: [
+      [1, 1],
+      [10, 10],
+    ],
+    players: [
+      { bank: 300, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 1, WEAPON: 1, SENSOR: 0 } },
+      { bank: 60, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+    ],
+    myRovers: [
+      { id: 1, owner: 0, x: 2, y: 2, hp: 100, maxHp: 112, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 2, owner: 0, x: 2, y: 3, hp: 100, maxHp: 112, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 3, owner: 0, x: 3, y: 2, hp: 100, maxHp: 112, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 10, y: 10, hp: 100, maxHp: 140, cargo: 10, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 5, owner: 0, x: 9, y: 7, hp: 120, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 6, owner: 0, x: 8, y: 8, hp: 120, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 7, owner: 0, x: 7, y: 9, hp: 120, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [],
+    visibleMask: vis,
+    sensedMask: sen,
+    revealedHazards: rev,
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard,
+    oil,
+    ore,
+    coins,
+    portalAt,
+    portals: [],
+  };
+  const dec = createBotController('legend').decide(view);
+  assert.equal(dec.acts.get(4), undefined, 'Healthy Raider on prey vault (10,10) must hold position to raid & block spawns');
+});

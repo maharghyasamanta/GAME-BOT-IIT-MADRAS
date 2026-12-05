@@ -37,28 +37,28 @@ export const PythonBotView: React.FC = () => {
       <div className="lg:col-span-4 space-y-4">
         <div className="bg-white border border-slate-200 rounded-md p-4">
           <h2 className="text-base font-semibold text-slate-900">
-            Pure Python 3 Stdlib Strategy
+            Pure Python 3 Stdlib Eliminator
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Zero external dependencies, zero AI calls, strict stdin/stdout protocol, and sub-250 ms bucket-queue pathfinding.
+            Eliminator nature with hunter-killer pursuit and vault raiding, zero AI calls, strict stdin/stdout protocol, and sub-250 ms pathfinding.
           </p>
           <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
             <div className="border border-slate-100 rounded p-2">
               <div className="text-xs text-slate-500">vs Starter Py</div>
               <div className="text-sm font-mono font-semibold text-emerald-700 tabular-nums">
-                20 / 20
+                19 / 20
               </div>
             </div>
             <div className="border border-slate-100 rounded p-2">
               <div className="text-xs text-slate-500">vs Starter C++</div>
               <div className="text-sm font-mono font-semibold text-emerald-700 tabular-nums">
-                19 / 20
+                20 / 20
               </div>
             </div>
             <div className="border border-slate-100 rounded p-2">
               <div className="text-xs text-slate-500">Peak Turn</div>
               <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
-                127 ms
+                152 ms
               </div>
             </div>
           </div>

@@ -292,6 +292,40 @@ class PurePythonBotTests(unittest.TestCase):
         self.assertTrue(out_lines[1].startswith("50;"), f"Bad turn output line: {out_lines[1]}")
         self.assertLess(elapsed_ms, 500.0)
 
+    def test_eliminator_nature_vault_raid_and_chase(self):
+        init_txt = build_init_frame(w=12, h=12)
+        cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
+        # 3 MINERs + 4 healthy STANDARDs with WEAPON=1, ARMOR=1; Rover 4 holds prey vault (10,10); Rover 5 approaches
+        turn_txt = build_turn_frame(
+            turn=55,
+            players=[(0, 300, 1, [0, 1, 1, 1, 0]), (1, 60, 1, [0, 0, 0, 0, 0])],
+            rovers=[
+                (1, 0, 2, 2, 100, 0, "MINER", 0),
+                (2, 0, 2, 3, 100, 0, "MINER", 0),
+                (3, 0, 3, 2, 100, 0, "MINER", 0),
+                (4, 0, 10, 10, 100, 10, "STANDARD", 0),
+                (5, 0, 9, 9, 120, 0, "STANDARD", 0),
+                (6, 0, 8, 8, 120, 0, "STANDARD", 0),
+                (7, 0, 7, 9, 120, 0, "STANDARD", 0),
+            ],
+            cells=cells,
+        )
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO(init_txt + turn_txt)
+            bot = self.mod.Bot()
+            self.assertEqual(getattr(bot, "nature", None), "ELIMINATOR")
+            bot.read_turn()
+            cmds = bot.decide()
+        finally:
+            sys.stdin = old_stdin
+
+        # Raider 4 standing on prey vault (10,10) with hp=100 must hold position (no M 4) to drain & block spawn
+        self.assertFalse(any(c.startswith("M 4 ") for c in cmds), f"Raider on enemy vault should hold position: {cmds}")
+        # Vanguard/backup Raider should close in on (10,10) neighborhood (E or S), not retreat
+        r5_moves = [c for c in cmds if c.startswith("M 5 ")]
+        self.assertTrue(r5_moves and r5_moves[0] in ("M 5 E", "M 5 S"), f"Healthy STANDARD should advance toward enemy vault: {cmds}")
+
 
 if __name__ == "__main__":
     unittest.main()
