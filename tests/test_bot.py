@@ -326,6 +326,47 @@ class PurePythonBotTests(unittest.TestCase):
         r5_moves = [c for c in cmds if c.startswith("M 5 ")]
         self.assertTrue(r5_moves and r5_moves[0] in ("M 5 E", "M 5 S"), f"Healthy STANDARD should advance toward enemy vault: {cmds}")
 
+    def test_starter_python_source_stdlib_and_logic(self):
+        with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:
+            ts_code = f.read()
+        m = re.search(r"export const STARTER_PYTHON_PY_SOURCE = String\.raw`(.*?)`;\s*$", ts_code, re.S)
+        self.assertIsNotNone(m, "Could not extract STARTER_PYTHON_PY_SOURCE from src/game/botSource.ts")
+        starter_code = m.group(1)
+
+        tree = ast.parse(starter_code)
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module.split(".")[0])
+        self.assertTrue(imports <= {"sys", "collections"}, f"Unexpected imports in starter_python: {imports}")
+
+        starter_path = os.path.join(self.tmp.name, "starter_python.py")
+        with open(starter_path, "w", encoding="utf-8") as f:
+            f.write(starter_code)
+
+        init_txt = build_init_frame(w=12, h=12)
+        cells = [(x, y, ".", 100 if (x, y) == (4, 4) else 0, 0) for y in range(12) for x in range(12)]
+        turn_txt = build_turn_frame(
+            turn=1,
+            players=[(0, 200, 1, [0, 0, 0, 0, 0]), (1, 200, 1, [0, 0, 0, 0, 0])],
+            rovers=[(1, 0, 2, 2, 100, 0, "STANDARD", 0)],
+            cells=cells,
+        )
+        proc = subprocess.run(
+            [sys.executable, starter_path],
+            input=init_txt + turn_txt,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(proc.returncode, 0, f"Starter Python exited non-zero: stderr={proc.stderr}")
+        out_lines = proc.stdout.strip().splitlines()
+        self.assertEqual(out_lines[0], "READY")
+        self.assertIn("S MINER", out_lines[1])
+
 
 if __name__ == "__main__":
     unittest.main()

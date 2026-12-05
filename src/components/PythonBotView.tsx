@@ -1,12 +1,19 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, Terminal } from 'lucide-react';
-import { BOT_CMD_SOURCE, BOT_PY_SOURCE, BOT_STRATEGY_SECTIONS } from '../game/botSource';
+import { BOT_CMD_SOURCE, BOT_PY_SOURCE, BOT_STRATEGY_SECTIONS, STARTER_PYTHON_PY_SOURCE } from '../game/botSource';
+
+type BotFileKey = 'bot.py' | 'starter_python.py' | 'bot.cmd';
 
 export const PythonBotView: React.FC = () => {
-  const [activeFile, setActiveFile] = useState<'bot.py' | 'bot.cmd'>('bot.py');
+  const [activeFile, setActiveFile] = useState<BotFileKey>('bot.py');
   const [copied, setCopied] = useState(false);
 
-  const source = activeFile === 'bot.py' ? BOT_PY_SOURCE : BOT_CMD_SOURCE;
+  const source =
+    activeFile === 'bot.py'
+      ? BOT_PY_SOURCE
+      : activeFile === 'starter_python.py'
+        ? STARTER_PYTHON_PY_SOURCE
+        : BOT_CMD_SOURCE;
   const lines = source.split('\n');
 
   const handleCopy = async () => {
@@ -19,7 +26,7 @@ export const PythonBotView: React.FC = () => {
     }
   };
 
-  const handleDownload = (filename: 'bot.py' | 'bot.cmd', content: string) => {
+  const handleDownload = (filename: BotFileKey, content: string) => {
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -98,7 +105,7 @@ export const PythonBotView: React.FC = () => {
       <div className="lg:col-span-8 bg-white border border-slate-200 rounded-md flex flex-col overflow-hidden">
         <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1">
-            {(['bot.py', 'bot.cmd'] as const).map((file) => (
+            {(['bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
               <button
                 key={file}
                 type="button"

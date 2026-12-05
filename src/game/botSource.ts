@@ -1515,3 +1515,312 @@ export const BOT_STRATEGY_SECTIONS: StrategySection[] = [
     ]
   }
 ];
+
+export const STARTER_PYTHON_PY_SOURCE = String.raw`#!/usr/bin/env python3
+"""Code Conquest — Starter Python bot (pure Python standard library)."""
+import sys
+from collections import deque
+
+DIRS = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
+DIR_LIST = [("N", 0, -1), ("E", 1, 0), ("S", 0, 1), ("W", -1, 0)]
+UPGRADES = ["CARGO", "DRILL", "ARMOR", "WEAPON", "SENSOR"]
+PY_CYCLE = ["MINER", "CARRIER", "STANDARD", "MINER", "SCOUT", "STANDARD"]
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def read_block():
+    """Read lines until END. Exits cleanly on EOF."""
+    lines = []
+    for raw in sys.stdin:
+        line = raw.strip()
+        if line == "END":
+            return lines
+        if line:
+            lines.append(line)
+    sys.exit(0)
+
+
+def manhattan(x1, y1, x2, y2):
+    return abs(x1 - x2) + abs(y1 - y2)
+
+
+class StarterPythonBot:
+    def __init__(self):
+        it = iter(read_block())
+        _, me, n_players, w, h, max_turns = next(it).split()
+        self.me = int(me)
+        self.P = int(n_players)
+        self.W = int(w)
+        self.H = int(h)
+        self.N = self.W * self.H
+        self.max_turns = int(max_turns)
+
+        self.cfg = {}
+        for _ in range(int(next(it).split()[1])):
+            k, v = next(it).split()
+            self.cfg[k] = int(v)
+
+        self.vaults = {}
+        for _ in range(int(next(it).split()[1])):
+            p, x, y = map(int, next(it).split())
+            self.vaults[p] = (x, y)
+        self.home = self.vaults[self.me]
+
+        # Persistent world memory across turns
+        self.tile = ["?"] * self.N
+        self.ore = [0] * self.N
+        self.coins = [0] * self.N
+        self.portals = {}
+        self.spawned_count = 0
+        self.last_scan = -99
+
+        self.turn = 0
+        self.players = {}
+        self.my_rovers = []
+        self.enemies = []
+
+    def read_turn(self):
+        it = iter(read_block())
+        self.turn = int(next(it).split()[1])
+
+        self.players = {}
+        for _ in range(int(next(it).split()[1])):
+            q, bank, alive, *lv = map(int, next(it).split())
+            self.players[q] = {
+                "bank": bank,
+                "alive": alive,
+                "levels": dict(zip(UPGRADES, lv)),
+            }
+
+        self.my_rovers, self.enemies = [], []
+        for _ in range(int(next(it).split()[1])):
+            rid, owner, x, y, hp, cargo, cls, stuck = next(it).split()
+            r = {
+                "id": int(rid),
+                "owner": int(owner),
+                "x": int(x),
+                "y": int(y),
+                "hp": int(hp),
+                "cargo": int(cargo),
+                "cls": cls,
+                "stuck": stuck == "1",
+            }
+            (self.my_rovers if r["owner"] == self.me else self.enemies).append(r)
+
+        for _ in range(int(next(it).split()[1])):
+            x, y, t, o, c = next(it).split()
+            idx = int(y) * self.W + int(x)
+            self.tile[idx] = t
+            self.ore[idx] = int(o)
+            self.coins[idx] = int(c)
+
+        for _ in range(int(next(it).split()[1])):
+            ax, ay, bx, by = map(int, next(it).split())
+            ia, ib = ay * self.W + ax, by * self.W + bx
+            self.portals[ia] = ib
+            self.portals[ib] = ia
+
+        for _ in range(int(next(it).split()[1])):
+            log(f"[turn {self.turn}] engine warning: {next(it)}")
+
+        for r in self.my_rovers:
+            idx = r["y"] * self.W + r["x"]
+            if self.tile[idx] == "H":
+                self.tile[idx] = "."
+        for e in self.enemies:
+            idx = e["y"] * self.W + e["x"]
+            if self.tile[idx] == "H":
+                self.tile[idx] = "."
+
+    def level(self, name):
+        return self.players[self.me]["levels"][name]
+
+    def stat(self, cls, key):
+        if cls == "STANDARD":
+            return 100 if key in ("hp", "cargo", "mine", "attack") else 0
+        return self.cfg[f"{cls.lower()}_{key}"]
+
+    def cost(self, cls):
+        return self.cfg["spawn_cost"] if cls == "STANDARD" else self.cfg[f"{cls.lower()}_cost"]
+
+    def upgrade_cost(self, next_level):
+        if next_level == 1:
+            return self.cfg["up_cost_1"]
+        if next_level == 2:
+            return self.cfg["up_cost_2"]
+        if next_level == 3:
+            return self.cfg["up_cost_3"]
+        return self.cfg["up_cost_3"] * (1 << (next_level - 3))
+
+    def cargo_cap(self, cls):
+        return (self.cfg["base_cargo"] + self.cfg["up_cargo"] * self.level("CARGO")) * self.stat(cls, "cargo") // 100
+
+    def bfs_step(self, sx, sy, is_goal, blocked):
+        if is_goal(sx, sy):
+            return None
+        first = [None] * self.N
+        start_idx = sy * self.W + sx
+        first[start_idx] = ""
+        q = deque([start_idx])
+        while q:
+            c = q.popleft()
+            x = c % self.W
+            y = c // self.W
+            for dname, dx, dy in DIR_LIST:
+                nx, ny = x + dx, y + dy
+                if nx < 0 or ny < 0 or nx >= self.W or ny >= self.H:
+                    continue
+                ni = ny * self.W + nx
+                if self.tile[ni] in ("#", "H") or ni in blocked or first[ni] is not None:
+                    continue
+                first[ni] = dname if first[c] == "" else first[c]
+                if is_goal(nx, ny):
+                    return first[ni]
+                q.append(ni)
+        return None
+
+    def decide(self):
+        cmds = []
+        bank = self.players[self.me]["bank"]
+
+        want = PY_CYCLE[self.spawned_count % len(PY_CYCLE)]
+        want_cost = self.cost(want)
+        if bank >= want_cost and len(self.my_rovers) < self.cfg["max_rovers"]:
+            cmds.append(f"S {want}")
+            bank -= want_cost
+            self.spawned_count += 1
+
+        drill_lv = self.level("DRILL")
+        if drill_lv < self.cfg["max_level"] and bank >= 2 * self.upgrade_cost(drill_lv + 1):
+            cmds.append("U DRILL")
+
+        claimed = {r["y"] * self.W + r["x"] for r in self.my_rovers}
+        for e in self.enemies:
+            claimed.add(e["y"] * self.W + e["x"])
+
+        hx, hy = self.home
+        carrier_cap = self.cargo_cap("CARRIER")
+        carriers = [
+            r for r in self.my_rovers
+            if r["cls"] == "CARRIER" and r["cargo"] < (carrier_cap * 2) // 3
+        ]
+
+        def go(r, goal):
+            if r["stuck"]:
+                return False
+            pos_idx = r["y"] * self.W + r["x"]
+            blocked = set(claimed)
+            blocked.discard(pos_idx)
+            dname = self.bfs_step(r["x"], r["y"], goal, blocked)
+            if dname is None:
+                return False
+            dx, dy = DIRS[dname]
+            claimed.discard(pos_idx)
+            claimed.add((r["y"] + dy) * self.W + (r["x"] + dx))
+            cmds.append(f"M {r['id']} {dname}")
+            return True
+
+        for r in self.my_rovers:
+            cap = self.cargo_cap(r["cls"])
+            room = cap - r["cargo"]
+            pos_idx = r["y"] * self.W + r["x"]
+
+            adj_enemy = next(
+                (e for e in self.enemies if manhattan(e["x"], e["y"], r["x"], r["y"]) <= self.cfg["attack_range"]),
+                None,
+            )
+            if adj_enemy is not None and r["cls"] == "STANDARD":
+                cmds.append(f"A {r['id']} {adj_enemy['id']}")
+                continue
+
+            if room > 0:
+                has_near_coin = any(
+                    self.coins[i] > 0 and manhattan(i % self.W, i // self.W, r["x"], r["y"]) <= 6
+                    for i in range(self.N)
+                )
+                if has_near_coin and go(
+                    r,
+                    lambda x, y, p=pos_idx: self.coins[y * self.W + x] > 0
+                    and ((y * self.W + x) not in claimed or (y * self.W + x) == p),
+                ):
+                    continue
+
+            if r["cls"] == "SCOUT":
+                if self.turn - self.last_scan >= 20 and bank >= self.cfg["scan_cost"] + 100:
+                    cmds.append(f"R {r['id']}")
+                    bank -= self.cfg["scan_cost"]
+                    self.last_scan = self.turn
+                    continue
+                go(
+                    r,
+                    lambda x, y: any(
+                        0 <= x + dx < self.W
+                        and 0 <= y + dy < self.H
+                        and self.tile[(y + dy) * self.W + (x + dx)] == "?"
+                        for _, dx, dy in DIR_LIST
+                    ),
+                )
+                continue
+
+            if r["cls"] == "CARRIER":
+                if r["cargo"] >= (cap * 2) // 3:
+                    go(r, lambda x, y: manhattan(x, y, hx, hy) <= self.cfg["deposit_range"])
+                else:
+                    miners = [m for m in self.my_rovers if m["cls"] == "MINER" and m["cargo"] > 0]
+                    go(
+                        r,
+                        lambda x, y, ms=miners: any(
+                            manhattan(x, y, m["x"], m["y"]) <= self.cfg["transfer_range"] for m in ms
+                        ),
+                    )
+                continue
+
+            if r["cargo"] > 0 and r["cls"] == "MINER":
+                buddy = next(
+                    (
+                        c for c in carriers
+                        if manhattan(c["x"], c["y"], r["x"], r["y"]) <= self.cfg["transfer_range"]
+                        and carrier_cap > c["cargo"]
+                    ),
+                    None,
+                )
+                if buddy is not None:
+                    cmds.append(f"T {r['id']} {buddy['id']}")
+                    continue
+
+            if room <= 0:
+                go(r, lambda x, y: manhattan(x, y, hx, hy) <= self.cfg["deposit_range"])
+            elif self.ore[pos_idx] > 0:
+                cmds.append(f"X {r['id']}")
+            else:
+                go(
+                    r,
+                    lambda x, y: self.ore[y * self.W + x] > 0
+                    and (y * self.W + x) not in claimed
+                    and self.tile[y * self.W + x] != "~",
+                )
+
+        return cmds
+
+
+def main():
+    bot = StarterPythonBot()
+    print("READY", flush=True)
+    log(f"I am player {bot.me} of {bot.P}, vault at {bot.home}, map {bot.W}x{bot.H}")
+    while True:
+        bot.read_turn()
+        try:
+            cmds = bot.decide()
+        except Exception as e:
+            log(f"[turn {bot.turn}] error: {e!r}")
+            cmds = []
+        print(f"{bot.turn};" + ";".join(cmds), flush=True)
+
+
+if __name__ == "__main__":
+    main()
+`;
+
