@@ -9,7 +9,9 @@ export type BotProfileId =
   | 'conquest_heuristic'
   | 'starter_python_plus'
   | 'starter_python'
-  | 'starter_cpp';
+  | 'starter_cpp'
+  | 'omni_bot'
+  | 'killer_bot';
 
 export interface TournamentMapSpec {
   id: string;

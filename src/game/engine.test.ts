@@ -295,3 +295,19 @@ test('LegendBot Eliminator nature sieges enemy vault and eliminates opponent out
   const dec = createBotController('legend').decide(view);
   assert.equal(dec.acts.get(4), undefined, 'Healthy Raider on prey vault (10,10) must hold position to raid & block spawns');
 });
+
+test('Kuldeep OmniBot and KillerBot execute deterministic matches cleanly', () => {
+  const spec = TOURNAMENT_MAPS[0];
+  const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+  const r1 = runMatch(spec.id, cfg, spec.seed, [
+    createBotController('omni_bot'),
+    createBotController('killer_bot'),
+  ]);
+  const r2 = runMatch(spec.id, cfg, spec.seed, [
+    createBotController('omni_bot'),
+    createBotController('killer_bot'),
+  ]);
+  assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+  assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+  assert.ok(r1.turns.length > 10);
+});
