@@ -15,7 +15,7 @@ import {
   Swords,
   Trophy,
 } from 'lucide-react';
-import { ArenaCanvas, InspectedTile, MapLayerOptions, TEAM_COLORS } from './components/ArenaCanvas';
+import { ArenaCanvas, buildTileInspection, MapLayerOptions, TEAM_COLORS } from './components/ArenaCanvas';
 import { PythonBotView } from './components/PythonBotView';
 import { ScoreTrajectory } from './components/ScoreTrajectory';
 import { TournamentMapsView } from './components/TournamentMapsView';
@@ -103,7 +103,7 @@ export default function App() {
   const [turnIdx, setTurnIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 4 | 10>(4);
-  const [inspectedTile, setInspectedTile] = useState<InspectedTile | null>(null);
+  const [hoverCoords, setHoverCoords] = useState<[number, number] | null>(null);
   const [selectedCoords, setSelectedCoords] = useState<[number, number] | null>(null);
   const [layers, setLayers] = useState<MapLayerOptions>({
     perspective: -1,
@@ -120,6 +120,14 @@ export default function App() {
   );
 
   const effectiveSeed = useCustomSeed ? customSeed : activeMapSpec.seed;
+  const effectivePerspective = layers.perspective >= playerCount ? -1 : layers.perspective;
+  const effectiveLayers = useMemo(
+    () =>
+      effectivePerspective === layers.perspective
+        ? layers
+        : { ...layers, perspective: effectivePerspective },
+    [layers, effectivePerspective]
+  );
 
   // Start incremental simulation session whenever setup changes
   useEffect(() => {
@@ -135,6 +143,7 @@ export default function App() {
 
     setTurnIdx(0);
     setIsPlaying(false);
+    setHoverCoords(null);
     setSelectedCoords(null);
     setReplay(session.toReplay());
     setSimProgress({ computed: 0, total: cfg.max_turns, done: false });
@@ -152,11 +161,11 @@ export default function App() {
         done,
       });
       if (!done) {
-        timerId = window.setTimeout(pump, 0);
+        timerId = window.setTimeout(pump, 16);
       }
     };
 
-    timerId = window.setTimeout(pump, 0);
+    timerId = window.setTimeout(pump, 16);
 
     return () => {
       cancelled = true;
@@ -164,32 +173,38 @@ export default function App() {
     };
   }, [activeMapSpec, effectiveSeed, playerCount, botSelections, runNonce]);
 
-  // Keep fog-of-war perspective in valid range if playerCount switches from 4 to 2
-  useEffect(() => {
-    if (layers.perspective >= playerCount) {
-      setLayers((prev) => ({ ...prev, perspective: -1 }));
-    }
-  }, [playerCount, layers.perspective]);
+  const maxComputedIdx = Math.max(0, replay.turns.length - 1);
+  const clampedTurnIdx = Math.min(turnIdx, maxComputedIdx);
+  const currentSnapshot = replay.turns[clampedTurnIdx] ?? replay.turns[0];
 
-  // Playback timer
+  const turnIdxRef = useRef(clampedTurnIdx);
+  const maxComputedRef = useRef(maxComputedIdx);
+  const simDoneRef = useRef(simProgress.done);
+  turnIdxRef.current = clampedTurnIdx;
+  maxComputedRef.current = maxComputedIdx;
+  simDoneRef.current = simProgress.done;
+
+  // Playback timer (pure state updates outside updater functions)
   useEffect(() => {
     if (!isPlaying) return;
     const intervalMs = speed === 1 ? 220 : speed === 4 ? 70 : 28;
     const id = window.setInterval(() => {
-      setTurnIdx((prev) => {
-        const maxAvailable = replay.turns.length - 1;
-        if (prev < maxAvailable) return prev + 1;
-        if (simProgress.done) {
-          setIsPlaying(false);
-        }
-        return prev;
-      });
+      const cur = turnIdxRef.current;
+      const maxAvailable = maxComputedRef.current;
+      if (cur < maxAvailable) {
+        setTurnIdx(cur + 1);
+      } else if (simDoneRef.current) {
+        setIsPlaying(false);
+      }
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [isPlaying, speed, replay.turns.length, simProgress.done]);
+  }, [isPlaying, speed]);
 
-  const clampedTurnIdx = Math.min(turnIdx, Math.max(0, replay.turns.length - 1));
-  const currentSnapshot = replay.turns[clampedTurnIdx] ?? replay.turns[0];
+  const inspectedTile = useMemo(() => {
+    const active = hoverCoords ?? selectedCoords;
+    if (!active) return null;
+    return buildTileInspection(replay.initialMap, currentSnapshot, effectivePerspective, active[0], active[1]);
+  }, [hoverCoords, selectedCoords, replay.initialMap, currentSnapshot, effectivePerspective]);
 
   const handleSelectMapFromTable = useCallback((mapId: string) => {
     const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId);
@@ -212,7 +227,6 @@ export default function App() {
   };
 
   const playerNames = replay.finalPlayers.map((p) => p.name);
-  const maxComputedIdx = Math.max(0, replay.turns.length - 1);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -352,7 +366,10 @@ export default function App() {
                     <button
                       key={cnt}
                       type="button"
-                      onClick={() => setPlayerCount(cnt)}
+                      onClick={() => {
+                        setPlayerCount(cnt);
+                        setLayers((prev) => (prev.perspective >= cnt ? { ...prev, perspective: -1 } : prev));
+                      }}
                       className={`px-2 py-0.5 text-xs font-mono font-medium whitespace-nowrap shrink-0 ${
                         playerCount === cnt
                           ? 'bg-slate-900 text-white'
@@ -425,7 +442,7 @@ export default function App() {
               </div>
               <select
                 aria-label="Fog of war perspective"
-                value={layers.perspective}
+                value={effectivePerspective}
                 onChange={(e) => setLayers((prev) => ({ ...prev, perspective: Number(e.target.value) }))}
                 className="w-full px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
               >
@@ -504,11 +521,12 @@ export default function App() {
             <ArenaCanvas
               map={replay.initialMap}
               snapshot={currentSnapshot}
-              layers={layers}
+              layers={effectiveLayers}
               turretRange={replay.config.turret_range}
-              onInspectTile={setInspectedTile}
               selectedCoords={selectedCoords}
               onSelectCoords={setSelectedCoords}
+              hoverCoords={hoverCoords}
+              onHoverCoords={setHoverCoords}
             />
 
             {/* Playback Dock */}

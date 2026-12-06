@@ -26,9 +26,50 @@ interface ArenaCanvasProps {
   snapshot: TurnSnapshot;
   layers: MapLayerOptions;
   turretRange: number;
-  onInspectTile: (tile: InspectedTile | null) => void;
   selectedCoords: [number, number] | null;
   onSelectCoords: (coords: [number, number] | null) => void;
+  hoverCoords: [number, number] | null;
+  onHoverCoords: (coords: [number, number] | null) => void;
+}
+
+export function buildTileInspection(
+  map: GeneratedMap,
+  snapshot: TurnSnapshot,
+  perspective: number,
+  gx: number,
+  gy: number
+): InspectedTile | null {
+  if (gx < 0 || gy < 0 || gx >= map.width || gy >= map.height) return null;
+  const idx = gy * map.width + gx;
+  const visMask = perspective >= 0 ? snapshot.visibleMasks[perspective] : null;
+  const senMask = perspective >= 0 ? snapshot.sensedMasks[perspective] : null;
+  const revMask = perspective >= 0 ? snapshot.revealedMasks?.[perspective] : null;
+  const visible = visMask ? visMask[idx] === 1 : true;
+  const vaultOwner = map.sites.findIndex(([vx, vy]) => vx === gx && vy === gy);
+  const hasMine =
+    snapshot.hazard[idx] === 1 &&
+    (perspective < 0 || (senMask ? senMask[idx] === 1 : false) || (revMask ? revMask[idx] === 1 : false));
+
+  let terrain: InspectedTile['terrain'] = 'OPEN';
+  if (map.rock[idx]) terrain = 'ROCK';
+  else if (vaultOwner >= 0) terrain = 'VAULT';
+  else if (map.portalAt[idx] >= 0) terrain = 'PORTAL';
+  else if (hasMine) terrain = 'MINE';
+  else if (map.oil[idx]) terrain = 'OIL';
+
+  const rover =
+    snapshot.rovers.find((r) => r.x === gx && r.y === gy && (visible || r.owner === perspective)) ?? null;
+
+  return {
+    x: gx,
+    y: gy,
+    terrain,
+    ore: visible ? snapshot.ore[idx] : 0,
+    coins: visible ? snapshot.coins[idx] : 0,
+    vaultOwner: vaultOwner >= 0 ? vaultOwner : null,
+    rover,
+    visible,
+  };
 }
 
 export const TEAM_COLORS = [
@@ -50,76 +91,37 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   snapshot,
   layers,
   turretRange,
-  onInspectTile,
   selectedCoords,
   onSelectCoords,
+  hoverCoords,
+  onHoverCoords,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 720, height: 480 });
-  const [hoverCoords, setHoverCoords] = useState<[number, number] | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const syncSize = (w: number, h: number) => {
+    let rafId: number | null = null;
+    const syncSize = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
       if (w > 40 && h > 40) {
         setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       }
     };
-    const rect = el.getBoundingClientRect();
-    syncSize(Math.floor(rect.width), Math.floor(rect.height));
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        syncSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height));
-      }
+    syncSize();
+    const ro = new ResizeObserver(() => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(syncSize);
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const buildInspection = (gx: number, gy: number): InspectedTile => {
-    const idx = gy * map.width + gx;
-    const visMask = layers.perspective >= 0 ? snapshot.visibleMasks[layers.perspective] : null;
-    const senMask = layers.perspective >= 0 ? snapshot.sensedMasks[layers.perspective] : null;
-    const revMask = layers.perspective >= 0 ? snapshot.revealedMasks?.[layers.perspective] : null;
-    const visible = visMask ? visMask[idx] === 1 : true;
-    const vaultOwner = map.sites.findIndex(([vx, vy]) => vx === gx && vy === gy);
-    const hasMine =
-      snapshot.hazard[idx] === 1 &&
-      (layers.perspective < 0 || (senMask ? senMask[idx] === 1 : false) || (revMask ? revMask[idx] === 1 : false));
-
-    let terrain: InspectedTile['terrain'] = 'OPEN';
-    if (map.rock[idx]) terrain = 'ROCK';
-    else if (vaultOwner >= 0) terrain = 'VAULT';
-    else if (map.portalAt[idx] >= 0) terrain = 'PORTAL';
-    else if (hasMine) terrain = 'MINE';
-    else if (map.oil[idx]) terrain = 'OIL';
-
-    const rover =
-      snapshot.rovers.find((r) => r.x === gx && r.y === gy && (visible || r.owner === layers.perspective)) ?? null;
-
-    return {
-      x: gx,
-      y: gy,
-      terrain,
-      ore: visible ? snapshot.ore[idx] : 0,
-      coins: visible ? snapshot.coins[idx] : 0,
-      vaultOwner: vaultOwner >= 0 ? vaultOwner : null,
-      rover,
-      visible,
+    return () => {
+      ro.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  };
-
-  useEffect(() => {
-    const active = hoverCoords ?? selectedCoords;
-    if (active && active[0] < map.width && active[1] < map.height) {
-      onInspectTile(buildInspection(active[0], active[1]));
-    } else {
-      onInspectTile(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hoverCoords, selectedCoords, snapshot, layers.perspective, map]);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -463,8 +465,15 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
       <canvas
         ref={canvasRef}
         className="w-full h-full block cursor-crosshair"
-        onMouseMove={(e) => setHoverCoords(toGridCoords(e.clientX, e.clientY))}
-        onMouseLeave={() => setHoverCoords(null)}
+        onMouseMove={(e) => {
+          const next = toGridCoords(e.clientX, e.clientY);
+          if (hoverCoords === next) return;
+          if (hoverCoords && next && hoverCoords[0] === next[0] && hoverCoords[1] === next[1]) return;
+          onHoverCoords(next);
+        }}
+        onMouseLeave={() => {
+          if (hoverCoords !== null) onHoverCoords(null);
+        }}
         onClick={(e) => {
           const coords = toGridCoords(e.clientX, e.clientY);
           if (!coords) {
