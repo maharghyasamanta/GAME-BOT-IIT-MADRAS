@@ -6,12 +6,14 @@ export const ROVER_CLASSES: RoverClass[] = ['STANDARD', 'MINER', 'CARRIER', 'SCO
 
 export type BotProfileId =
   | 'legend'
+  | 'legend_2'
   | 'conquest_heuristic'
   | 'starter_python_plus'
   | 'starter_python'
   | 'starter_cpp'
   | 'omni_bot'
-  | 'killer_bot';
+  | 'killer_bot'
+  | 'killer_bot_2';
 
 export interface TournamentMapSpec {
   id: string;

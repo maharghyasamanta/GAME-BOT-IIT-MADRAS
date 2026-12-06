@@ -311,3 +311,357 @@ test('Kuldeep OmniBot and KillerBot execute deterministic matches cleanly', () =
   assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
   assert.ok(r1.turns.length > 10);
 });
+
+test('Legend 2.0 prioritizes weaker enemy targets relative to itself and collects coins to upgrade', () => {
+  const cfg = createDefaultConfig({ width: 12, height: 12 });
+  const N = 144;
+  const rock = new Uint8Array(N);
+  const hazard = new Uint8Array(N);
+  const oil = new Uint8Array(N);
+  const ore = new Int32Array(N);
+  const coins = new Int32Array(N);
+  const portalAt = new Int32Array(N).fill(-1);
+  const vis = new Uint8Array(N).fill(1);
+  const sen = new Uint8Array(N).fill(1);
+  const rev = new Uint8Array(N);
+
+  // Place dropped coins near rover 2 at (4, 4) -> coins at (4, 5)
+  coins[5 * 12 + 4] = 45;
+
+  const view: BotPerception = {
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 25,
+    config: cfg,
+    vaults: [
+      [1, 1],
+      [10, 10],
+    ],
+    players: [
+      { bank: 400, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+      { bank: 200, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 1, SENSOR: 0 } },
+    ],
+    myRovers: [
+      // Rover 1 at (6, 6) with hp=70 (myDmg=20). Adjacent to:
+      // - Enemy 10 (STANDARD, hp=60, weapon Lv1 -> eDmg=30): stronger than Rover 1 (3 turns to kill vs 3 turns to die, higher dmg & lower hp margin)
+      // - Enemy 11 (MINER, hp=80, dmg=0): strictly weaker than Rover 1
+      { id: 1, owner: 0, x: 6, y: 6, hp: 70, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      // Rover 2 at (4, 4) next to dropped coins at (4, 5)
+      { id: 2, owner: 0, x: 4, y: 4, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      // Extra miners so upgrade gate is active
+      { id: 3, owner: 0, x: 2, y: 2, hp: 100, maxHp: 100, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 2, y: 3, hp: 100, maxHp: 100, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+    ],
+    enemies: [
+      { id: 10, owner: 1, x: 6, y: 5, hp: 60, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 11, owner: 1, x: 7, y: 6, hp: 80, maxHp: 100, cargo: 20, maxCargo: 140, cls: 'MINER', stuck: false },
+    ],
+    visibleMask: vis,
+    sensedMask: sen,
+    revealedHazards: rev,
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard,
+    oil,
+    ore,
+    coins,
+    portalAt,
+    portals: [],
+  };
+
+  const bot = createBotController('legend_2');
+  const dec = bot.decide(view);
+
+  assert.deepEqual(
+    dec.acts.get(1),
+    { kind: 'A', target: 11 },
+    'Rover 1 must attack the strictly weaker adjacent enemy (11) rather than stronger enemy (10)'
+  );
+  assert.deepEqual(
+    dec.acts.get(2),
+    { kind: 'M', dir: 2 },
+    'Rover 2 must move south onto dropped coins at (4, 5)'
+  );
+  assert.equal(dec.upgrade, 'WEAPON', 'Legend 2.0 should invest coins into WEAPON upgrade');
+});
+
+test('Legend 2.0 executes deterministic matches and wins across benchmark maps', () => {
+  for (const mapId of ['m01', 'm04', 'm06', 'm09']) {
+    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    const r1 = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('legend_2'),
+      createBotController('conquest_heuristic'),
+    ]);
+    const r2 = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('legend_2'),
+      createBotController('conquest_heuristic'),
+    ]);
+    assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+    assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+    assert.equal(r1.winner, 0, `${mapId}: Legend 2.0 should defeat Conquest Heuristic`);
+  }
+
+  const m01 = TOURNAMENT_MAPS.find((m) => m.id === 'm01')!;
+  const m01Cfg = createDefaultConfig({ width: m01.width, height: m01.height });
+  for (const opponent of ['starter_python_plus', 'omni_bot', 'killer_bot'] as const) {
+    const res = runMatch(m01.id, m01Cfg, m01.seed, [
+      createBotController('legend_2'),
+      createBotController(opponent),
+    ]);
+    assert.equal(res.winner, 0, `m01: Legend 2.0 should defeat ${opponent}`);
+  }
+});
+
+test('Legend 2.0 deploys all STANDARD rovers immediately on Turn 1 along predicted route', () => {
+  const cfg = createDefaultConfig({ width: 16, height: 16 });
+  const N = 256;
+  const rock = new Uint8Array(N);
+  const hazard = new Uint8Array(N);
+  const oil = new Uint8Array(N);
+  const ore = new Int32Array(N);
+  const coins = new Int32Array(N);
+  const portalAt = new Int32Array(N).fill(-1);
+  const vis = new Uint8Array(N);
+  for (let y = 0; y <= 6; y++) {
+    for (let x = 0; x <= 6; x++) vis[y * 16 + x] = 1;
+  }
+  const view: BotPerception = {
+    me: 0,
+    playersCount: 2,
+    width: 16,
+    height: 16,
+    maxTurns: 300,
+    turn: 1,
+    config: cfg,
+    vaults: [
+      [2, 2],
+      [13, 13],
+    ],
+    players: [
+      { bank: 100, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+      { bank: 100, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+    ],
+    myRovers: [
+      { id: 1, owner: 0, x: 2, y: 3, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 2, owner: 0, x: 3, y: 2, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [],
+    visibleMask: vis,
+    sensedMask: new Uint8Array(N),
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard,
+    oil,
+    ore,
+    coins,
+    portalAt,
+    portals: [],
+  };
+  // Place ore adjacent to rovers to verify Turn-1 STANDARD rovers do NOT stay home to mine
+  ore[3 * 16 + 2] = 120;
+  ore[2 * 16 + 3] = 120;
+
+  const dec = createBotController('legend_2').decide(view);
+  for (const r of view.myRovers) {
+    const act = dec.acts.get(r.id);
+    assert.ok(act && act.kind === 'M' && act.dir !== undefined, `Turn 1 STANDARD #${r.id} must move immediately`);
+    const nx = r.x + (act.dir === 1 ? 1 : act.dir === 3 ? -1 : 0);
+    const ny = r.y + (act.dir === 2 ? 1 : act.dir === 0 ? -1 : 0);
+    const oldDist = Math.abs(r.x - 13) + Math.abs(r.y - 13);
+    const newDist = Math.abs(nx - 13) + Math.abs(ny - 13);
+    assert.ok(newDist < oldDist, `Turn 1 STANDARD #${r.id} must advance toward predicted enemy route`);
+  }
+});
+
+test('Legend 2.0 mirrors visible obstacles across map symmetry to avoid unseen dead-ends', () => {
+  const cfg = createDefaultConfig({ width: 12, height: 12, turret_range: 2 });
+  const N = 144;
+  const rockA = new Uint8Array(N);
+  const rockB = new Uint8Array(N);
+  // Visible rocks West/North of (5,5) at (0..4,5), (4,4), (5,4) do not obstruct East (6,5) or South (5,6),
+  // but their 2P mirrors seal (7..11,6), (7,7), and (6,7) in unseen fog, making East (6,5) a dead-end pocket
+  for (let x = 0; x <= 4; x++) rockB[5 * 12 + x] = 1;
+  rockB[4 * 12 + 4] = 1;
+  rockB[4 * 12 + 5] = 1;
+
+  const vis = new Uint8Array(N);
+  for (let y = 0; y < 12; y++) {
+    for (let x = 0; x <= 5; x++) vis[y * 12 + x] = 1;
+  }
+
+  const makeView = (rock: Uint8Array): BotPerception => ({
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 1,
+    config: cfg,
+    vaults: [
+      [1, 1],
+      [10, 10],
+    ],
+    players: [
+      { bank: 100, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+      { bank: 100, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+    ],
+    myRovers: [
+      { id: 1, owner: 0, x: 5, y: 5, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [],
+    visibleMask: vis,
+    sensedMask: new Uint8Array(N),
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt: new Int32Array(N).fill(-1),
+    portals: [],
+  });
+
+  // Without mirrored rocks, (5,5) goes East (dir=1) on DX/DY tie-break
+  const decOpen = createBotController('legend_2').decide(makeView(rockA));
+  assert.deepEqual(decOpen.acts.get(1), { kind: 'M', dir: 1 });
+
+  // With visible rocks at y=3, symmetry mirroring places wall at y'=8 in fog, routing South (dir=2)
+  const decMirrored = createBotController('legend_2').decide(makeView(rockB));
+  assert.deepEqual(
+    decMirrored.acts.get(1),
+    { kind: 'M', dir: 2 },
+    'Legend 2.0 must route South around symmetry-mirrored wall in fog rather than walking into unseen East pocket'
+  );
+});
+
+test('Legend 2.0 projects observed enemy movement vectors into fog to intercept', () => {
+  const cfg = createDefaultConfig({ width: 12, height: 12 });
+  const N = 144;
+  const rock = new Uint8Array(N);
+  // Block (7, 4) so South from (7, 3) is blocked; East (dir=1) intercepts (8, 4), while North (dir=0) chases stale (8, 2)
+  rock[4 * 12 + 7] = 1;
+  const portalAt = new Int32Array(N).fill(-1);
+
+  const visSeen = new Uint8Array(N).fill(1);
+  const visFog = new Uint8Array(N);
+  // On Turn 12, only tiles near (7, 3) are visible; (8, 2) is in fog
+  visFog[3 * 12 + 7] = 1;
+  visFog[3 * 12 + 8] = 1;
+  visFog[2 * 12 + 7] = 1;
+
+  const basePlayers = [
+    { bank: 300, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+    { bank: 200, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+  ];
+  const baseRovers = [
+    { id: 1, owner: 0, x: 7, y: 3, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD' as const, stuck: false },
+    { id: 2, owner: 0, x: 2, y: 2, hp: 80, maxHp: 80, cargo: 0, maxCargo: 140, cls: 'MINER' as const, stuck: false },
+    { id: 3, owner: 0, x: 2, y: 3, hp: 80, maxHp: 80, cargo: 0, maxCargo: 140, cls: 'MINER' as const, stuck: false },
+    { id: 4, owner: 0, x: 3, y: 2, hp: 80, maxHp: 80, cargo: 0, maxCargo: 140, cls: 'MINER' as const, stuck: false },
+  ];
+
+  const bot = createBotController('legend_2');
+  // Turn 10: enemy MINER at (8, 1)
+  bot.decide({
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 10,
+    config: cfg,
+    vaults: [[1, 1], [10, 10]],
+    players: basePlayers,
+    myRovers: baseRovers,
+    enemies: [{ id: 99, owner: 1, x: 8, y: 1, hp: 80, maxHp: 80, cargo: 10, maxCargo: 140, cls: 'MINER', stuck: false }],
+    visibleMask: visSeen,
+    sensedMask: visSeen,
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt,
+    portals: [],
+  });
+  // Turn 11: enemy MINER moved South to (8, 2) -> dy = +1
+  bot.decide({
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 11,
+    config: cfg,
+    vaults: [[1, 1], [10, 10]],
+    players: basePlayers,
+    myRovers: baseRovers,
+    enemies: [{ id: 99, owner: 1, x: 8, y: 2, hp: 80, maxHp: 80, cargo: 10, maxCargo: 140, cls: 'MINER', stuck: false }],
+    visibleMask: visSeen,
+    sensedMask: visSeen,
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt,
+    portals: [],
+  });
+  // Turn 12: enemy moved into fog; bot extrapolates South to (8, 4) and intercepts East (dir=1)
+  const dec = bot.decide({
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 12,
+    config: cfg,
+    vaults: [[1, 1], [10, 10]],
+    players: basePlayers,
+    myRovers: baseRovers,
+    enemies: [],
+    visibleMask: visFog,
+    sensedMask: visFog,
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock,
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt,
+    portals: [],
+  });
+  assert.deepEqual(
+    dec.acts.get(1),
+    { kind: 'M', dir: 1 },
+    'Legend 2.0 must move East to intercept projected enemy trajectory (8,4) instead of chasing stale (8,2)'
+  );
+});
+
+test('Kuldeep KillerBot2 ("Lion") executes deterministic matches and outperforms KillerBot', () => {
+  const spec = TOURNAMENT_MAPS[0];
+  const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+  const r1 = runMatch(spec.id, cfg, spec.seed, [
+    createBotController('killer_bot_2'),
+    createBotController('killer_bot'),
+  ]);
+  const r2 = runMatch(spec.id, cfg, spec.seed, [
+    createBotController('killer_bot_2'),
+    createBotController('killer_bot'),
+  ]);
+  assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+  assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+  assert.ok(r1.turns.length > 10);
+  assert.equal(r1.winner, 0, 'Killer Bot 2.0 should defeat original Killer Bot on m01');
+});

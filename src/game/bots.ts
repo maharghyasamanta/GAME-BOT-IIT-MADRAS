@@ -2,25 +2,31 @@ import { BotController } from './engine';
 import { BotProfileId } from './types';
 import { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
 import { LegendBot } from './bots/MAHARGHYA/legend';
+import { Legend2Bot } from './bots/MAHARGHYA/legend2';
 import { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
 import { StarterPythonBot } from './bots/MAHARGHYA/starterPython';
 import { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
 import { KillerBot } from './bots/KULDEEP/killerBot';
+import { KillerBot2 } from './bots/KULDEEP/killerBot2';
 import { OmniBot } from './bots/KULDEEP/omniBot';
 
 export { BaseBotMemory } from './bots/base';
 export { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
 export { LegendBot } from './bots/MAHARGHYA/legend';
+export { Legend2Bot } from './bots/MAHARGHYA/legend2';
 export { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
 export { StarterPythonBot } from './bots/MAHARGHYA/starterPython';
 export { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
 export { KillerBot } from './bots/KULDEEP/killerBot';
+export { KillerBot2 } from './bots/KULDEEP/killerBot2';
 export { OmniBot } from './bots/KULDEEP/omniBot';
 
 export function createBotController(id: BotProfileId): BotController {
   switch (id) {
     case 'legend':
       return new LegendBot();
+    case 'legend_2':
+      return new Legend2Bot();
     case 'starter_python_plus':
       return new StarterPythonPlusBot();
     case 'starter_python':
@@ -31,6 +37,8 @@ export function createBotController(id: BotProfileId): BotController {
       return new OmniBot();
     case 'killer_bot':
       return new KillerBot();
+    case 'killer_bot_2':
+      return new KillerBot2();
     default:
       return new ConquestHeuristicBot();
   }
@@ -41,6 +49,11 @@ export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: str
     id: 'legend',
     label: 'Legend',
     tagline: 'Eliminator nature: hunter-killer focus-fire squads, vault siege & bank raiding, and adaptive ROI economy',
+  },
+  {
+    id: 'legend_2',
+    label: 'Legend 2.0',
+    tagline: 'Weak-prey hunter: compares own HP/damage to pick off weaker rovers, prioritizes coin salvage, and funnels bounties into upgrades',
   },
   {
     id: 'conquest_heuristic',
@@ -71,5 +84,10 @@ export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: str
     id: 'killer_bot',
     label: 'Killer Bot (Kuldeep)',
     tagline: 'Attack-first aggression, portal kills, and weapon-focused upgrades',
+  },
+  {
+    id: 'killer_bot_2',
+    label: 'Killer Bot 2.0 "Lion" (Kuldeep)',
+    tagline: 'Economy-first hunters: contested resource scoring, team-fight flee/focus, vault ambush, and wall learning',
   },
 ];
