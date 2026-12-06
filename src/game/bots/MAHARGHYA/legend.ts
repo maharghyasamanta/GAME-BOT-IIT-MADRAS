@@ -1,6 +1,6 @@
-import { BotController, BotPerception, getClassStats, getUpgradeCost, inRadius, manhattan } from '../engine';
-import { DX, DY } from '../mapGen';
-import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../types';
+import { BotController, BotPerception, getClassStats, getUpgradeCost, inRadius, manhattan } from '../../engine';
+import { DX, DY } from '../../mapGen';
+import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../../types';
 import {
   BaseBotMemory,
   COMBAT_UP_MAX_LV,
@@ -9,7 +9,7 @@ import {
   ENABLE_SENSOR_UPGRADE,
   INF,
   LOW_HP_FRAC,
-} from './base';
+} from '../base';
 
 export class LegendBot extends BaseBotMemory implements BotController {
   id: BotProfileId = 'legend';

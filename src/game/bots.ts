@@ -1,17 +1,17 @@
 import { BotController } from './engine';
 import { BotProfileId } from './types';
-import { ConquestHeuristicBot } from './bots/conquestHeuristic';
-import { LegendBot } from './bots/legend';
-import { StarterCppBot } from './bots/starterCpp';
-import { StarterPythonBot } from './bots/starterPython';
-import { StarterPythonPlusBot } from './bots/starterPythonPlus';
+import { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
+import { LegendBot } from './bots/MAHARGHYA/legend';
+import { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
+import { StarterPythonBot } from './bots/MAHARGHYA/starterPython';
+import { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
 
 export { BaseBotMemory } from './bots/base';
-export { ConquestHeuristicBot } from './bots/conquestHeuristic';
-export { LegendBot } from './bots/legend';
-export { StarterCppBot } from './bots/starterCpp';
-export { StarterPythonBot } from './bots/starterPython';
-export { StarterPythonPlusBot } from './bots/starterPythonPlus';
+export { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
+export { LegendBot } from './bots/MAHARGHYA/legend';
+export { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
+export { StarterPythonBot } from './bots/MAHARGHYA/starterPython';
+export { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
 
 export function createBotController(id: BotProfileId): BotController {
   switch (id) {

@@ -1,7 +1,7 @@
-import { BotController, BotPerception, manhattan } from '../engine';
-import { DX, DY } from '../mapGen';
-import { BotProfileId, RoverAction, RoverClass, TurnDecisions } from '../types';
-import { BaseBotMemory } from './base';
+import { BotController, BotPerception, manhattan } from '../../engine';
+import { DX, DY } from '../../mapGen';
+import { BotProfileId, RoverAction, RoverClass, TurnDecisions } from '../../types';
+import { BaseBotMemory } from '../base';
 
 export class StarterCppBot extends BaseBotMemory implements BotController {
   id: BotProfileId = 'starter_cpp';

@@ -1,13 +1,30 @@
-import { BotController, BotPerception, getClassStats, getUpgradeCost, manhattan } from '../engine';
-import { DX, DY } from '../mapGen';
-import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../types';
-import { BaseBotMemory, PY_CYCLE } from './base';
+import { BotController, BotPerception, getClassStats, getUpgradeCost, manhattan } from '../../engine';
+import { DX, DY } from '../../mapGen';
+import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../../types';
+import { BaseBotMemory, PY_CYCLE } from '../base';
 
-export class StarterPythonBot extends BaseBotMemory implements BotController {
-  id: BotProfileId = 'starter_python';
-  name = 'Starter Python';
+export class StarterPythonPlusBot extends BaseBotMemory implements BotController {
+  id: BotProfileId = 'starter_python_plus';
+  name = 'Starter Python (Focus + Armor)';
   private spawnedCount = 0;
   private lastScan = -99;
+  private enemyTurns = 0;
+
+  private atkDmg(view: BotPerception, cls: RoverClass): number {
+    const base = view.config.base_attack + view.config.up_attack * view.players[view.me].levels.WEAPON;
+    return Math.trunc((base * getClassStats(view.config, cls).attack) / 100);
+  }
+
+  private armorPolicy(view: BotPerception, bank: number): UpgradeType | null {
+    if (view.enemies.length > 0) this.enemyTurns++;
+    const lv = view.players[view.me].levels.ARMOR;
+    if (lv >= Math.min(2, view.config.max_level)) return null;
+    const cost = getUpgradeCost(view.config, lv + 1);
+    if (this.enemyTurns < 3 || view.myRovers.length < 3) return null;
+    if (view.maxTurns - view.turn < 60) return null;
+    if (bank < cost + view.config.spawn_cost) return null;
+    return 'ARMOR';
+  }
 
   private bfsStep(
     sx: number,
@@ -53,9 +70,17 @@ export class StarterPythonBot extends BaseBotMemory implements BotController {
       bank -= wantCost;
       this.spawnedCount++;
     }
-    const drillLv = view.players[view.me].levels.DRILL;
-    if (drillLv < cfg.max_level && bank >= 2 * getUpgradeCost(cfg, drillLv + 1)) {
-      upgrade = 'DRILL';
+
+    const armorUp = this.armorPolicy(view, bank);
+    if (armorUp) {
+      upgrade = armorUp;
+      bank -= getUpgradeCost(cfg, view.players[view.me].levels.ARMOR + 1);
+    } else {
+      const drillLv = view.players[view.me].levels.DRILL;
+      if (drillLv < cfg.max_level && bank >= 2 * getUpgradeCost(cfg, drillLv + 1)) {
+        upgrade = 'DRILL';
+        bank -= getUpgradeCost(cfg, drillLv + 1);
+      }
     }
 
     const claimed = new Set<number>();
@@ -83,16 +108,44 @@ export class StarterPythonBot extends BaseBotMemory implements BotController {
       return true;
     };
 
+    // Focus-fire attack phase
+    const attacked = new Set<number>();
+    const enemyHp = new Map<number, number>();
+    for (const e of view.enemies) enemyHp.set(e.id, e.hp);
+
+    const fire = (r: Rover, e: Rover) => {
+      acts.set(r.id, { kind: 'A', target: e.id });
+      attacked.add(r.id);
+      enemyHp.set(e.id, (enemyHp.get(e.id) ?? e.hp) - this.atkDmg(view, r.cls));
+    };
+
+    const reach = (e: Rover) =>
+      view.myRovers.filter((r) => !attacked.has(r.id) && manhattan(r.x, r.y, e.x, e.y) <= cfg.attack_range);
+
+    for (const e of [...view.enemies].sort((a, b) => getClassStats(cfg, b.cls).cost - getClassStats(cfg, a.cls).cost)) {
+      const atk = reach(e).sort((a, b) => this.atkDmg(view, b.cls) - this.atkDmg(view, a.cls));
+      const totalDmg = atk.reduce((s, r) => s + this.atkDmg(view, r.cls), 0);
+      if (totalDmg < (enemyHp.get(e.id) ?? e.hp)) continue;
+      for (const r of atk) {
+        if ((enemyHp.get(e.id) ?? 0) <= 0) break;
+        fire(r, e);
+      }
+    }
+
+    for (const e of [...view.enemies]
+      .filter((x) => (enemyHp.get(x.id) ?? 0) > 0)
+      .sort((a, b) => (enemyHp.get(a.id) ?? a.hp) - (enemyHp.get(b.id) ?? b.hp))) {
+      for (const r of reach(e)) {
+        if ((enemyHp.get(e.id) ?? 0) <= 0) break;
+        if (r.cls === 'STANDARD') fire(r, e);
+      }
+    }
+
     for (const r of view.myRovers) {
+      if (attacked.has(r.id)) continue;
       const cap = cargoCapOf(r.cls);
       const room = cap - r.cargo;
       const posIdx = r.y * this.W + r.x;
-
-      const adjEnemy = view.enemies.find((e) => manhattan(e.x, e.y, r.x, r.y) <= cfg.attack_range);
-      if (adjEnemy && r.cls === 'STANDARD') {
-        acts.set(r.id, { kind: 'A', target: adjEnemy.id });
-        continue;
-      }
 
       if (room > 0) {
         let hasNearCoin = false;

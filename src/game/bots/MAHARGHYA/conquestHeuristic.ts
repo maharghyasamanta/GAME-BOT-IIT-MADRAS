@@ -1,7 +1,7 @@
-import { BotController, BotPerception, getClassStats, getUpgradeCost, inRadius, manhattan } from '../engine';
-import { DX, DY } from '../mapGen';
-import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../types';
-import { BaseBotMemory, INF } from './base';
+import { BotController, BotPerception, getClassStats, getUpgradeCost, inRadius, manhattan } from '../../engine';
+import { DX, DY } from '../../mapGen';
+import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../../types';
+import { BaseBotMemory, INF } from '../base';
 
 export class ConquestHeuristicBot extends BaseBotMemory implements BotController {
   id: BotProfileId = 'conquest_heuristic';
