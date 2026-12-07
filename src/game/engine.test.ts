@@ -665,3 +665,28 @@ test('Kuldeep KillerBot2 ("Lion") executes deterministic matches and outperforms
   assert.ok(r1.turns.length > 10);
   assert.equal(r1.winner, 0, 'Killer Bot 2.0 should defeat original Killer Bot on m01');
 });
+
+test('4-player matches respect custom max_turns configuration', () => {
+  const spec = TOURNAMENT_MAPS[8]; // m09 32x32
+  const cfgShort = createDefaultConfig({ width: spec.width, height: spec.height, max_turns: 45 });
+  const rShort = runMatch(spec.id, cfgShort, spec.seed, [
+    createBotController('starter_cpp'),
+    createBotController('starter_python'),
+    createBotController('omni_bot'),
+    createBotController('starter_python_plus'),
+  ]);
+  assert.equal(rShort.config.max_turns, 45);
+  assert.equal(rShort.turns[rShort.turns.length - 1].turn, 45);
+  assert.equal(rShort.finalPlayers.length, 4);
+
+  const cfgLong = createDefaultConfig({ width: spec.width, height: spec.height, max_turns: 400 });
+  const rLong = runMatch(spec.id, cfgLong, spec.seed, [
+    createBotController('starter_cpp'),
+    createBotController('starter_python'),
+    createBotController('omni_bot'),
+    createBotController('starter_python_plus'),
+  ]);
+  assert.equal(rLong.config.max_turns, 400);
+  assert.ok(rLong.turns[rLong.turns.length - 1].turn > 300);
+});
+

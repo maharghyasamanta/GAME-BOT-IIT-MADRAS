@@ -73,6 +73,8 @@ export default function App() {
   const [useCustomSeed, setUseCustomSeed] = useState(false);
   const [customSeed, setCustomSeed] = useState<number>(11);
   const [playerCount, setPlayerCount] = useState<2 | 4>(2);
+  const [turns4p, setTurns4p] = useState<number>(300);
+  const [turns4pInput, setTurns4pInput] = useState<string>('300');
   const [botSelections, setBotSelections] = useState<BotProfileId[]>([
     'legend',
     'conquest_heuristic',
@@ -120,6 +122,7 @@ export default function App() {
   );
 
   const effectiveSeed = useCustomSeed ? customSeed : activeMapSpec.seed;
+  const effectiveMaxTurns = playerCount === 4 ? turns4p : 300;
   const effectivePerspective = layers.perspective >= playerCount ? -1 : layers.perspective;
   const effectiveLayers = useMemo(
     () =>
@@ -134,6 +137,7 @@ export default function App() {
     const cfg = createDefaultConfig({
       width: activeMapSpec.width,
       height: activeMapSpec.height,
+      max_turns: effectiveMaxTurns,
     });
     const bots = Array.from({ length: playerCount }, (_, i) =>
       createBotController(botSelections[i] ?? 'conquest_heuristic')
@@ -171,7 +175,7 @@ export default function App() {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [activeMapSpec, effectiveSeed, playerCount, botSelections, runNonce]);
+  }, [activeMapSpec, effectiveSeed, playerCount, effectiveMaxTurns, botSelections, runNonce]);
 
   const maxComputedIdx = Math.max(0, replay.turns.length - 1);
   const clampedTurnIdx = Math.min(turnIdx, maxComputedIdx);
@@ -410,6 +414,62 @@ export default function App() {
                   </div>
                 ))}
               </div>
+
+              {playerCount === 4 && (
+                <div className="mt-3 pt-2.5 border-t border-slate-100">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="turns-4p-input"
+                      className="text-xs font-medium text-slate-700"
+                    >
+                      Turns (4P)
+                    </label>
+                    <input
+                      id="turns-4p-input"
+                      type="number"
+                      min={20}
+                      max={2000}
+                      step={50}
+                      value={turns4pInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setTurns4pInput(raw);
+                        const parsed = Math.round(Number(raw));
+                        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 20 && parsed <= 2000) {
+                          setTurns4p(parsed);
+                        }
+                      }}
+                      onBlur={() => {
+                        const parsed = Math.round(Number(turns4pInput));
+                        const clamped = Number.isFinite(parsed) ? Math.min(2000, Math.max(20, parsed)) : turns4p;
+                        setTurns4p(clamped);
+                        setTurns4pInput(String(clamped));
+                      }}
+                      aria-label="4P max turns"
+                      className="w-20 px-2 py-0.5 text-right text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500 tabular-nums"
+                    />
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {([200, 300, 500, 800] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          setTurns4p(t);
+                          setTurns4pInput(String(t));
+                        }}
+                        className={`py-1 text-[11px] font-mono rounded border whitespace-nowrap ${
+                          turns4p === t
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="border-t border-slate-100 pt-3">
