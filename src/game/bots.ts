@@ -52,7 +52,7 @@ export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: str
   {
     id: 'igris',
     label: 'Igris (Python / 70% Armor Lv.3)',
-    tagline: '70% ARMOR Lv.3 vanguard: rushes A3 (220 HP knights), fields 70% armored STANDARD squad, tanks 70% HP before retreat',
+    tagline: '70% ARMOR Lv.3 vanguard + 30% win-required CARGO / DRILL / WEAPON / SENSOR upgrades, 70% armored knights',
   },
   {
     id: 'legend',

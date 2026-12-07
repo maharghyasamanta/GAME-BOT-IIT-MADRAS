@@ -343,9 +343,30 @@ export class IgrisBot extends BaseBotMemory implements BotController {
     const weaponLv = view.players[view.me].levels.WEAPON;
     const drillLv = view.players[view.me].levels.DRILL;
     const cargoLv = view.players[view.me].levels.CARGO;
+    const sensorLv = view.players[view.me].levels.SENSOR;
     const preyArmorLv = preyIdx >= 0 ? view.players[preyIdx].levels.ARMOR : 0;
     const preyWeaponLv = preyIdx >= 0 ? view.players[preyIdx].levels.WEAPON : 0;
     const armorCap = Math.min(ARMOR_MAX_LV, cfg.max_level);
+
+    let enemyMaxArmorLv = 0;
+    let enemyMaxWeaponLv = 0;
+    let enemyMaxDrillLv = 0;
+    let enemyMaxCargoLv = 0;
+    let enemyMaxSensorLv = 0;
+    for (let q = 0; q < view.playersCount; q++) {
+      if (q === view.me || !view.players[q].alive) continue;
+      const lv = view.players[q].levels;
+      if (lv.ARMOR > enemyMaxArmorLv) enemyMaxArmorLv = lv.ARMOR;
+      if (lv.WEAPON > enemyMaxWeaponLv) enemyMaxWeaponLv = lv.WEAPON;
+      if (lv.DRILL > enemyMaxDrillLv) enemyMaxDrillLv = lv.DRILL;
+      if (lv.CARGO > enemyMaxCargoLv) enemyMaxCargoLv = lv.CARGO;
+      if (lv.SENSOR > enemyMaxSensorLv) enemyMaxSensorLv = lv.SENSOR;
+    }
+
+    let knownHazards = 0;
+    for (let i = 0; i < this.N; i++) {
+      if (this.tile[i] === 'H') knownHazards++;
+    }
 
     const preyThreatening = view.enemies.some((e) => manhattan(e.x, e.y, hx, hy) <= 10);
     const coreEcoReady = counts.MINER >= 3 || (view.turn >= 45 && nRovers >= 5);
@@ -361,9 +382,135 @@ export class IgrisBot extends BaseBotMemory implements BotController {
         (preyBank < 200 && healthyStdCount >= 2 && view.turn >= 30) ||
         (healthyStdCount >= 3 && (armorLv > preyArmorLv || weaponLv > preyWeaponLv) && view.turn >= 35));
 
-    // 1. Upgrades: DRILL Lv1 -> ARMOR Lv1/Lv2/Lv3 (70% armor priority) -> WEAPON/CARGO/DRILL
+    // 1. Upgrades: 70% ARMOR core + 30% adaptive CARGO/DRILL/WEAPON/SENSOR (pick whichever is required to win)
+    const spentUpCost = (lv: number): number => {
+      let s = 0;
+      for (let k = 1; k <= lv; k++) s += getUpgradeCost(cfg, k);
+      return s;
+    };
+    const armorSpent = spentUpCost(armorLv);
+    const utilSpent =
+      spentUpCost(cargoLv) + spentUpCost(drillLv) + spentUpCost(weaponLv) + spentUpCost(sensorLv);
+    const armorTargetTotalSpend = spentUpCost(armorCap);
+    const utilBudget30 = Math.max(
+      300,
+      Math.round((armorTargetTotalSpend * (1 - ARMOR_TARGET_SHARE)) / ARMOR_TARGET_SHARE)
+    );
+
+    const scoreUtility = (): Array<{ type: UpgradeType; score: number; cost: number }> => {
+      const out: Array<{ type: UpgradeType; score: number; cost: number }> = [];
+      if (rem < 35) return out;
+
+      // DRILL: income acceleration required to out-mine or fund armored army
+      if (drillLv < cfg.max_level) {
+        const upCost = getUpgradeCost(cfg, drillLv + 1);
+        const mineBonus =
+          counts.MINER * ((cfg.up_mine * getClassStats(cfg, 'MINER').mine) / 100) +
+          counts.STANDARD * ((cfg.up_mine * getClassStats(cfg, 'STANDARD').mine) / 100) +
+          counts.SCOUT * ((cfg.up_mine * getClassStats(cfg, 'SCOUT').mine) / 100);
+        const estGain = rem * 0.4 * mineBonus;
+        if (
+          (estGain > upCost * 1.2 || (drillLv === 0 && (counts.MINER >= 2 || nRovers >= 4))) &&
+          (totalOre >= upCost * 1.2 || rem >= 110)
+        ) {
+          const sc =
+            (estGain / Math.max(1, upCost)) * 95 +
+            (drillLv === 0 && counts.MINER >= 2 ? 150 : 0) +
+            Math.max(0, enemyMaxDrillLv - drillLv) * 75 +
+            (totalOre >= 1800 && counts.MINER >= 3 ? 50 : 0) +
+            (medianOreD <= 7 && totalOre >= 1200 ? 25 : 0);
+          out.push({ type: 'DRILL', score: sc, cost: upCost });
+        }
+      }
+
+      // CARGO: hauling capacity required on long routes, eco races, or vault raids
+      if (cargoLv < cfg.max_level && rem >= 45 && nRovers >= 4) {
+        const upCost = getUpgradeCost(cfg, cargoLv + 1);
+        const tripRate = Math.max(1, (rem / Math.max(12, medianOreD * 2 + 4)) * 0.78);
+        const estCargo =
+          (counts.MINER * ((cfg.up_cargo * getClassStats(cfg, 'MINER').cargo) / 100) +
+            counts.STANDARD * ((cfg.up_cargo * getClassStats(cfg, 'STANDARD').cargo) / 100) +
+            counts.CARRIER * ((cfg.up_cargo * getClassStats(cfg, 'CARRIER').cargo) / 100)) *
+          tripRate;
+        if (
+          estCargo > upCost * 1.25 &&
+          (totalOre >= upCost * 1.3 || preyBank >= 400) &&
+          (medianOreD >= 5 || enemyMaxCargoLv > cargoLv || armorLv >= armorCap)
+        ) {
+          const sc =
+            (estCargo / Math.max(1, upCost)) * 85 +
+            (medianOreD >= 6 ? 60 + Math.min(60, (medianOreD - 5) * 12) : 0) +
+            Math.max(0, enemyMaxCargoLv - cargoLv) * 70 +
+            (siegeReady && preyBank >= 400 ? 40 : 0);
+          out.push({ type: 'CARGO', score: sc, cost: upCost });
+        }
+      }
+
+      // WEAPON: lethal focus-fire edge when fighting or matching enemy combat tech
+      if (weaponLv < cfg.max_level && rem >= 38 && (counts.STANDARD >= 2 || this.combatPressure >= 3.0)) {
+        const upCost = getUpgradeCost(cfg, weaponLv + 1);
+        if (
+          this.combatPressure >= 2.0 ||
+          enemyMaxWeaponLv > weaponLv ||
+          enemyMaxArmorLv >= 1 ||
+          armorLv >= 2 ||
+          siegeReady ||
+          this.losses >= 1
+        ) {
+          const sc =
+            counts.STANDARD * 13 +
+            this.combatPressure * 18 +
+            this.losses * 20 +
+            Math.max(0, enemyMaxWeaponLv - weaponLv) * 100 +
+            Math.max(0, enemyMaxArmorLv - weaponLv) * 55 +
+            (siegeReady || huntReady ? 50 : 0) -
+            upCost * 0.1;
+          out.push({ type: 'WEAPON', score: sc, cost: upCost });
+        }
+      }
+
+      // SENSOR: vision + mine detection when fog, hazards, or hidden prey block victory
+      const sensorCap = this.N >= 900 ? Math.min(2, cfg.max_level) : Math.min(1, cfg.max_level);
+      if (sensorLv < sensorCap && rem >= 65 && nRovers >= 4) {
+        const upCost = getUpgradeCost(cfg, sensorLv + 1);
+        if (sensorLv === 0) {
+          if (
+            frontierCells.length >= 16 ||
+            enemyMaxSensorLv > 0 ||
+            knownHazards >= 2 ||
+            cfg.hazard_pct >= 3 ||
+            (preyIdx >= 0 && view.enemies.length === 0 && view.turn >= 35)
+          ) {
+            const sc =
+              Math.min(100, frontierCells.length * 1.4) +
+              (cfg.hazard_pct >= 3 ? 45 : 0) +
+              knownHazards * 10 +
+              (enemyMaxSensorLv > 0 ? 80 : 0) +
+              (preyIdx >= 0 && view.enemies.length === 0 && view.turn >= 35 ? 55 : 0) -
+              upCost * 0.14;
+            out.push({ type: 'SENSOR', score: sc, cost: upCost });
+          }
+        } else if (
+          this.N >= 900 &&
+          armorLv >= armorCap &&
+          bank >= upCost + 400 &&
+          (enemyMaxSensorLv >= 2 || frontierCells.length >= 24)
+        ) {
+          const sc = 40 + (enemyMaxSensorLv >= 2 ? 75 : 0) + Math.min(50, frontierCells.length) - upCost * 0.15;
+          out.push({ type: 'SENSOR', score: sc, cost: upCost });
+        }
+      }
+
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    };
+
+    const utilCandidates = scoreUtility();
+    const bestUtil = utilCandidates.length > 0 ? utilCandidates[0] : null;
+    const bestLv1Util = utilCandidates.find((u) => view.players[view.me].levels[u.type] === 0) ?? null;
     let chosenUpgrade: UpgradeType | null = null;
 
+    // Step 1: Early DRILL Lv1 seed so miners rapidly fund 70% ARMOR Lv3
     if (
       drillLv === 0 &&
       cfg.max_level >= 1 &&
@@ -375,59 +522,53 @@ export class IgrisBot extends BaseBotMemory implements BotController {
       if (bank >= upCost) chosenUpgrade = 'DRILL';
     }
 
+    // Step 2: 70% ARMOR Lv1->Lv2->Lv3 core with 30% adaptive win-required Lv1 utility window (CARGO/DRILL/WEAPON/SENSOR)
     if (
       !chosenUpgrade &&
       armorLv < armorCap &&
       rem >= 35 &&
       (counts.MINER >= 2 || nRovers >= 3 || this.combatPressure >= 3.0)
     ) {
-      const wantW1First =
-        armorLv >= 2 &&
+      const armorCost = getUpgradeCost(cfg, armorLv + 1);
+      const armorReserve = rem < 65 ? 0 : counts.MINER >= 3 ? 35 : ARMOR_SAVE_RESERVE;
+      const pickedUtil = bestLv1Util ?? bestUtil;
+      const pickedLv = pickedUtil ? view.players[view.me].levels[pickedUtil.type] : 99;
+      const canUse30Util =
+        pickedUtil !== null &&
+        (pickedLv === 0 || pickedUtil.score >= 165) &&
+        utilSpent + pickedUtil.cost <= utilBudget30 &&
+        bank >= pickedUtil.cost + 45;
+
+      const wantEmergencyWeaponBeforeArmor2 =
+        canUse30Util &&
+        armorLv === 1 &&
+        pickedUtil!.type === 'WEAPON' &&
         weaponLv === 0 &&
-        cfg.max_level >= 1 &&
-        bank < getUpgradeCost(cfg, 3) + ARMOR_SAVE_RESERVE &&
-        (this.combatPressure >= 5.0 || preyWeaponLv >= 1) &&
+        enemyMaxWeaponLv >= 1 &&
         counts.STANDARD >= 3;
-      if (wantW1First && bank >= getUpgradeCost(cfg, 1) + 70) {
+
+      if (bank >= armorCost + armorReserve && !wantEmergencyWeaponBeforeArmor2) {
+        chosenUpgrade = 'ARMOR';
+      } else if (
+        canUse30Util &&
+        pickedUtil!.score >= 115 &&
+        !(armorLv === 2 && bank >= Math.trunc(armorCost * 0.78))
+      ) {
+        chosenUpgrade = pickedUtil!.type;
+      } else if (wantEmergencyWeaponBeforeArmor2) {
         chosenUpgrade = 'WEAPON';
-      } else {
-        const armorCost = getUpgradeCost(cfg, armorLv + 1);
-        const reserve = rem < 65 ? 0 : counts.MINER >= 3 ? 40 : ARMOR_SAVE_RESERVE;
-        if (bank >= armorCost + reserve) {
-          chosenUpgrade = 'ARMOR';
-        }
       }
     }
 
-    if (!chosenUpgrade && armorLv >= armorCap && weaponLv < cfg.max_level && rem >= 45 && counts.STANDARD >= 2) {
-      const wCost = getUpgradeCost(cfg, weaponLv + 1);
-      if (bank >= wCost + IGRIS_COMBAT_RESERVE) chosenUpgrade = 'WEAPON';
-    }
-
-    if (!chosenUpgrade && armorLv >= armorCap && cargoLv < cfg.max_level && rem >= 55 && drillLv >= 1) {
-      const upCost = getUpgradeCost(cfg, cargoLv + 1);
-      if (bank >= upCost + 80 && nRovers >= 5 && medianOreD >= 6) {
-        const estCargo =
-          (counts.MINER * 44 + counts.STANDARD * 32 + counts.CARRIER * 95) * Math.max(1, (rem / 28) * 0.36);
-        if (estCargo > upCost * 1.4 && totalOre > upCost * 1.8) {
-          chosenUpgrade = 'CARGO';
-        }
+    // Step 3: Post-ARMOR Lv3 — invest in whichever of CARGO/DRILL/WEAPON/SENSOR is required to win
+    if (!chosenUpgrade && armorLv >= armorCap && bestUtil && bestUtil.score > 20) {
+      const reserve = bestUtil.type === 'WEAPON' ? 95 : bestUtil.type === 'SENSOR' ? 240 : 75;
+      if (bank >= bestUtil.cost + reserve) {
+        chosenUpgrade = bestUtil.type;
       }
     }
 
-    if (!chosenUpgrade && armorLv >= armorCap && drillLv < cfg.max_level && rem >= 50) {
-      const upCost = getUpgradeCost(cfg, drillLv + 1);
-      const mineBonus =
-        counts.MINER * ((cfg.up_mine * getClassStats(cfg, 'MINER').mine) / 100) +
-        counts.STANDARD * ((cfg.up_mine * getClassStats(cfg, 'STANDARD').mine) / 100) +
-        counts.SCOUT * ((cfg.up_mine * getClassStats(cfg, 'SCOUT').mine) / 100);
-      const estGain = rem * 0.38 * mineBonus;
-      if (bank >= upCost + 80 && estGain > upCost * 1.4 && (totalOre > upCost * 1.6 || rem > 100)) {
-        chosenUpgrade = 'DRILL';
-      }
-    }
-
-    // 2. Spawns: 3 MINER + 1 SCOUT core, then ~70% armored STANDARD vanguard
+    // 2. Spawns: Adaptive 3-4 MINER + 1 SCOUT core, then ~70% armored STANDARD vanguard
     let chosenSpawn: RoverClass | null = null;
     const spawnBlocked =
       view.myRovers.some((r) => r.x === hx && r.y === hy) || view.enemies.some((e) => e.x === hx && e.y === hy);
@@ -435,6 +576,7 @@ export class IgrisBot extends BaseBotMemory implements BotController {
       const hd = homeDist[r.y * this.W + r.x];
       return r.cargo > 0 && manhattan(r.x, r.y, hx, hy) > dr && hd <= 7;
     }).length;
+    const targetMiners = totalOre >= 3000 && counts.STANDARD >= 4 ? 4 : 3;
 
     if (!spawnBlocked && nRovers < cfg.max_rovers && queuedNearHome < 6) {
       const maxUseful = Math.max(
@@ -478,7 +620,7 @@ export class IgrisBot extends BaseBotMemory implements BotController {
         let minerScore = estPayback('MINER');
         let stdScore = estPayback('STANDARD');
         const carrierScore = estPayback('CARRIER');
-        if (counts.MINER < 3) {
+        if (counts.MINER < targetMiners) {
           minerScore += 130;
         } else {
           const ecoUnits = counts.MINER + counts.CARRIER + counts.SCOUT;
@@ -510,13 +652,14 @@ export class IgrisBot extends BaseBotMemory implements BotController {
     if (
       !chosenUpgrade &&
       chosenSpawn &&
+      chosenSpawn !== 'MINER' &&
       armorLv < armorCap &&
-      counts.MINER >= 3 &&
+      counts.MINER >= targetMiners &&
       counts.STANDARD >= 2 &&
       rem >= 45
     ) {
       const neededArmorCost = getUpgradeCost(cfg, armorLv + 1);
-      if (bank >= Math.trunc(neededArmorCost * 0.55) && bank < neededArmorCost + 60) {
+      if (bank >= Math.trunc(neededArmorCost * 0.65) && bank < neededArmorCost + 50) {
         chosenSpawn = null;
       }
     }
@@ -850,9 +993,11 @@ export class IgrisBot extends BaseBotMemory implements BotController {
     const workers = view.myRovers
       .filter((r) => !acted.has(r.id))
       .sort((a, b) => {
-        const fullA = a.cargo >= this.cargoCap(view, a.cls) ? 0 : 1;
-        const fullB = b.cargo >= this.cargoCap(view, b.cls) ? 0 : 1;
-        if (fullA !== fullB) return fullA - fullB;
+        const capA = this.cargoCap(view, a.cls);
+        const capB = this.cargoCap(view, b.cls);
+        const tierA = a.cargo >= capA ? 0 : a.cargo >= Math.trunc(capA * 0.7) ? 1 : 2;
+        const tierB = b.cargo >= capB ? 0 : b.cargo >= Math.trunc(capB * 0.7) ? 1 : 2;
+        if (tierA !== tierB) return tierA - tierB;
         const hdA = homeDist[a.y * this.W + a.x];
         const hdB = homeDist[b.y * this.W + b.x];
         if (hdA !== hdB) return hdA - hdB;

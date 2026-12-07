@@ -1899,7 +1899,7 @@ class IgrisBot:
             d += 1
         return dist_arr, first_dir
 
-    # ------------------------------------------------------------------ 70% ARMOR Lv3 economy
+    # ------------------------------------------------------------------ 70% ARMOR + 30% win-required utility
     def choose_team_actions(
         self,
         spawn_blocked,
@@ -1914,6 +1914,8 @@ class IgrisBot:
         prey_weapon_lv,
         drainable,
         bank=None,
+        hunt_ready=False,
+        siege_ready=False,
     ):
         team_cmds = []
         rem = self.max_turns - self.turn
@@ -1951,16 +1953,161 @@ class IgrisBot:
             self.coins[ci] for ci in coin_cells if home_dist[ci] <= 18
         )
 
-        # 1. Upgrades: DRILL Lv1 -> ARMOR Lv1/Lv2/Lv3 (70% armor priority) -> WEAPON/CARGO/DRILL
+        # 1. Upgrades: 70% ARMOR core + 30% adaptive CARGO/DRILL/WEAPON/SENSOR (pick whichever is required to win)
         chosen_upgrade = None
         max_lv = self.cfg["max_level"]
         drill_lv = self.level("DRILL")
         cargo_lv = self.level("CARGO")
         armor_lv = self.level("ARMOR")
         weapon_lv = self.level("WEAPON")
+        sensor_lv = self.level("SENSOR")
         armor_cap = min(ARMOR_MAX_LV, max_lv)
 
-        # Early DRILL Lv1 so 3+ miners fund ARMOR Lv3 rapidly
+        enemy_max_armor_lv = 0
+        enemy_max_weapon_lv = 0
+        enemy_max_drill_lv = 0
+        enemy_max_cargo_lv = 0
+        enemy_max_sensor_lv = 0
+        for q, pl in self.players.items():
+            if q == self.me or pl.get("alive", 0) != 1:
+                continue
+            lvs = pl["levels"]
+            if lvs.get("ARMOR", 0) > enemy_max_armor_lv:
+                enemy_max_armor_lv = lvs.get("ARMOR", 0)
+            if lvs.get("WEAPON", 0) > enemy_max_weapon_lv:
+                enemy_max_weapon_lv = lvs.get("WEAPON", 0)
+            if lvs.get("DRILL", 0) > enemy_max_drill_lv:
+                enemy_max_drill_lv = lvs.get("DRILL", 0)
+            if lvs.get("CARGO", 0) > enemy_max_cargo_lv:
+                enemy_max_cargo_lv = lvs.get("CARGO", 0)
+            if lvs.get("SENSOR", 0) > enemy_max_sensor_lv:
+                enemy_max_sensor_lv = lvs.get("SENSOR", 0)
+
+        known_hazards = sum(1 for t in self.tile if t == "H")
+
+        def spent_up_cost(lv):
+            return sum(self.upgrade_cost(k) for k in range(1, lv + 1))
+
+        util_spent = (
+            spent_up_cost(cargo_lv)
+            + spent_up_cost(drill_lv)
+            + spent_up_cost(weapon_lv)
+            + spent_up_cost(sensor_lv)
+        )
+        armor_target_total_spend = spent_up_cost(armor_cap)
+        util_budget_30 = max(
+            300,
+            round(armor_target_total_spend * (1.0 - ARMOR_TARGET_SHARE) / ARMOR_TARGET_SHARE),
+        )
+
+        def score_utility():
+            out = []
+            if rem < 35:
+                return out
+
+            # DRILL: income acceleration required to out-mine or fund armored army
+            if drill_lv < max_lv:
+                up_cost = self.upgrade_cost(drill_lv + 1)
+                mine_bonus = (
+                    counts["MINER"] * (self.cfg["up_mine"] * self.stat("MINER", "mine") / 100.0)
+                    + counts["STANDARD"] * (self.cfg["up_mine"] * self.stat("STANDARD", "mine") / 100.0)
+                    + counts["SCOUT"] * (self.cfg["up_mine"] * self.stat("SCOUT", "mine") / 100.0)
+                )
+                est_gain = rem * 0.40 * mine_bonus
+                if (est_gain > up_cost * 1.2 or (drill_lv == 0 and (counts["MINER"] >= 2 or n_rovers >= 4))) and (
+                    total_ore >= up_cost * 1.2 or rem >= 110
+                ):
+                    sc = (
+                        (est_gain / max(1, up_cost)) * 95.0
+                        + (150.0 if (drill_lv == 0 and counts["MINER"] >= 2) else 0.0)
+                        + max(0, enemy_max_drill_lv - drill_lv) * 75.0
+                        + (50.0 if (total_ore >= 1800 and counts["MINER"] >= 3) else 0.0)
+                        + (25.0 if (median_ore_d <= 7 and total_ore >= 1200) else 0.0)
+                    )
+                    out.append(("DRILL", sc, up_cost))
+
+            # CARGO: hauling capacity required on long routes, eco races, or vault raids
+            if cargo_lv < max_lv and rem >= 45 and n_rovers >= 4:
+                up_cost = self.upgrade_cost(cargo_lv + 1)
+                trip_rate = max(1.0, (rem / max(12, median_ore_d * 2 + 4)) * 0.78)
+                est_cargo = (
+                    counts["MINER"] * (self.cfg["up_cargo"] * self.stat("MINER", "cargo") / 100.0)
+                    + counts["STANDARD"] * (self.cfg["up_cargo"] * self.stat("STANDARD", "cargo") / 100.0)
+                    + counts["CARRIER"] * (self.cfg["up_cargo"] * self.stat("CARRIER", "cargo") / 100.0)
+                ) * trip_rate
+                if (
+                    est_cargo > up_cost * 1.25
+                    and (total_ore >= up_cost * 1.3 or prey_bank >= 400)
+                    and (median_ore_d >= 5 or enemy_max_cargo_lv > cargo_lv or armor_lv >= armor_cap)
+                ):
+                    sc = (
+                        (est_cargo / max(1, up_cost)) * 85.0
+                        + ((60.0 + min(60, (median_ore_d - 5) * 12)) if median_ore_d >= 6 else 0.0)
+                        + max(0, enemy_max_cargo_lv - cargo_lv) * 70.0
+                        + (40.0 if (siege_ready and prey_bank >= 400) else 0.0)
+                    )
+                    out.append(("CARGO", sc, up_cost))
+
+            # WEAPON: lethal focus-fire edge when fighting or matching enemy combat tech
+            if weapon_lv < max_lv and rem >= 38 and (counts["STANDARD"] >= 2 or self.combat_pressure >= 3.0):
+                up_cost = self.upgrade_cost(weapon_lv + 1)
+                if (
+                    self.combat_pressure >= 2.0
+                    or enemy_max_weapon_lv > weapon_lv
+                    or enemy_max_armor_lv >= 1
+                    or armor_lv >= 2
+                    or siege_ready
+                    or self.losses >= 1
+                ):
+                    sc = (
+                        counts["STANDARD"] * 13.0
+                        + self.combat_pressure * 18.0
+                        + self.losses * 20.0
+                        + max(0, enemy_max_weapon_lv - weapon_lv) * 100.0
+                        + max(0, enemy_max_armor_lv - weapon_lv) * 55.0
+                        + (50.0 if (siege_ready or hunt_ready) else 0.0)
+                        - up_cost * 0.10
+                    )
+                    out.append(("WEAPON", sc, up_cost))
+
+            # SENSOR: vision + mine detection when fog, hazards, or hidden prey block victory
+            sensor_cap = min(2, max_lv) if self.N >= 900 else min(1, max_lv)
+            if sensor_lv < sensor_cap and rem >= 65 and n_rovers >= 4:
+                up_cost = self.upgrade_cost(sensor_lv + 1)
+                if sensor_lv == 0:
+                    if (
+                        frontier_count >= 16
+                        or enemy_max_sensor_lv > 0
+                        or known_hazards >= 2
+                        or self.cfg.get("hazard_pct", 0) >= 3
+                        or (prey_idx >= 0 and not self.enemies and self.turn >= 35)
+                    ):
+                        sc = (
+                            min(100.0, frontier_count * 1.4)
+                            + (45.0 if self.cfg.get("hazard_pct", 0) >= 3 else 0.0)
+                            + known_hazards * 10.0
+                            + (80.0 if enemy_max_sensor_lv > 0 else 0.0)
+                            + (55.0 if (prey_idx >= 0 and not self.enemies and self.turn >= 35) else 0.0)
+                            - up_cost * 0.14
+                        )
+                        out.append(("SENSOR", sc, up_cost))
+                elif (
+                    self.N >= 900
+                    and armor_lv >= armor_cap
+                    and bank >= up_cost + 400
+                    and (enemy_max_sensor_lv >= 2 or frontier_count >= 24)
+                ):
+                    sc = 40.0 + (75.0 if enemy_max_sensor_lv >= 2 else 0.0) + min(50.0, float(frontier_count)) - up_cost * 0.15
+                    out.append(("SENSOR", sc, up_cost))
+
+            out.sort(key=lambda item: item[1], reverse=True)
+            return out
+
+        util_candidates = score_utility()
+        best_util = util_candidates[0] if util_candidates else None
+        best_lv1_util = next((u for u in util_candidates if self.level(u[0]) == 0), None)
+
+        # Step 1: Early DRILL Lv1 seed so miners rapidly fund 70% ARMOR Lv3
         if (
             drill_lv == 0
             and max_lv >= 1
@@ -1972,69 +2119,56 @@ class IgrisBot:
             if bank >= up_cost:
                 chosen_upgrade = "DRILL"
 
-        # Core 70% ARMOR Lv3 rush (prioritizes ARMOR -> 3 ahead of WEAPON/CARGO/DRILL2)
+        # Step 2: 70% ARMOR Lv1->Lv2->Lv3 core with 30% adaptive win-required Lv1 utility window
         if (
             chosen_upgrade is None
             and armor_lv < armor_cap
             and rem >= 35
             and (counts["MINER"] >= 2 or n_rovers >= 3 or self.combat_pressure >= 3.0)
         ):
-            # Take WEAPON Lv1 after ARMOR Lv2 when under heavy combat so knights win trades, else push ARMOR Lv3 first
-            want_w1_first = (
-                armor_lv >= 2
+            armor_cost = self.upgrade_cost(armor_lv + 1)
+            armor_reserve = 0 if rem < 65 else (35 if counts["MINER"] >= 3 else ARMOR_SAVE_RESERVE)
+            picked_util = best_lv1_util if best_lv1_util is not None else best_util
+            picked_lv = self.level(picked_util[0]) if picked_util is not None else 99
+            can_use_30_util = (
+                picked_util is not None
+                and (picked_lv == 0 or picked_util[1] >= 165.0)
+                and util_spent + picked_util[2] <= util_budget_30
+                and bank >= picked_util[2] + 45
+            )
+            want_emergency_weapon_before_armor2 = (
+                can_use_30_util
+                and armor_lv == 1
+                and picked_util[0] == "WEAPON"
                 and weapon_lv == 0
-                and max_lv >= 1
-                and bank < self.upgrade_cost(3) + ARMOR_SAVE_RESERVE
-                and (self.combat_pressure >= 5.0 or prey_weapon_lv >= 1)
+                and enemy_max_weapon_lv >= 1
                 and counts["STANDARD"] >= 3
             )
-            if want_w1_first and bank >= self.upgrade_cost(1) + 70:
-                chosen_upgrade = "WEAPON"
-            else:
-                armor_cost = self.upgrade_cost(armor_lv + 1)
-                reserve = 0 if rem < 65 else (40 if counts["MINER"] >= 3 else ARMOR_SAVE_RESERVE)
-                if bank >= armor_cost + reserve:
-                    chosen_upgrade = "ARMOR"
 
-        # After ARMOR Lv3 (or while rich), upgrade WEAPON up to max_lv
-        if (
-            chosen_upgrade is None
-            and armor_lv >= armor_cap
-            and weapon_lv < max_lv
-            and rem >= 45
-            and counts["STANDARD"] >= 2
-        ):
-            w_cost = self.upgrade_cost(weapon_lv + 1)
-            if bank >= w_cost + COMBAT_UP_RESERVE:
+            if bank >= armor_cost + armor_reserve and not want_emergency_weapon_before_armor2:
+                chosen_upgrade = "ARMOR"
+            elif (
+                can_use_30_util
+                and picked_util[1] >= 115.0
+                and not (armor_lv == 2 and bank >= int(armor_cost * 0.78))
+            ):
+                chosen_upgrade = picked_util[0]
+            elif want_emergency_weapon_before_armor2:
                 chosen_upgrade = "WEAPON"
 
-        # Follow-up DRILL / CARGO economy once ARMOR reaches Lv3 (or ARMOR 2 on very high ore)
-        if chosen_upgrade is None and armor_lv >= armor_cap and cargo_lv < max_lv and rem >= 55 and drill_lv >= 1:
-            up_cost = self.upgrade_cost(cargo_lv + 1)
-            if bank >= up_cost + 80 and n_rovers >= 5 and median_ore_d >= 6:
-                est_cargo = (
-                    counts["MINER"] * 44 + counts["STANDARD"] * 32 + counts["CARRIER"] * 95
-                ) * max(1.0, (rem / 28.0) * 0.36)
-                if est_cargo > up_cost * 1.4 and total_ore > up_cost * 1.8:
-                    chosen_upgrade = "CARGO"
+        # Step 3: Post-ARMOR Lv3 — invest in whichever of CARGO/DRILL/WEAPON/SENSOR is required to win
+        if chosen_upgrade is None and armor_lv >= armor_cap and best_util is not None and best_util[1] > 20.0:
+            reserve = 95 if best_util[0] == "WEAPON" else (240 if best_util[0] == "SENSOR" else 75)
+            if bank >= best_util[2] + reserve:
+                chosen_upgrade = best_util[0]
 
-        if chosen_upgrade is None and armor_lv >= armor_cap and drill_lv < max_lv and rem >= 50:
-            up_cost = self.upgrade_cost(drill_lv + 1)
-            mine_bonus = (
-                counts["MINER"] * (self.cfg["up_mine"] * self.stat("MINER", "mine") / 100.0)
-                + counts["STANDARD"] * (self.cfg["up_mine"] * self.stat("STANDARD", "mine") / 100.0)
-                + counts["SCOUT"] * (self.cfg["up_mine"] * self.stat("SCOUT", "mine") / 100.0)
-            )
-            est_gain = rem * 0.38 * mine_bonus
-            if bank >= up_cost + 80 and est_gain > up_cost * 1.4 and (total_ore > up_cost * 1.6 or rem > 100):
-                chosen_upgrade = "DRILL"
-
-        # 2. Spawns: 3 MINER + 1 SCOUT core, then ~70% armored STANDARD vanguard
+        # 2. Spawns: Adaptive 3-4 MINER + 1 SCOUT core, then ~70% armored STANDARD vanguard
         chosen_spawn = None
         queued_near_home = sum(
             1 for r in self.my_rovers
             if r["cargo"] > 0 and abs(r["x"] - hx) + abs(r["y"] - hy) > dr and home_dist[r["idx"]] <= 7
         )
+        target_miners = 4 if (total_ore >= 3000 and counts["STANDARD"] >= 4) else 3
         if not spawn_blocked and n_rovers < max_rovers and queued_near_home < 6:
             max_useful = max(
                 4,
@@ -2077,7 +2211,7 @@ class IgrisBot:
                 miner_sc = est_payback("MINER")
                 std_sc = est_payback("STANDARD")
                 carrier_sc = est_payback("CARRIER")
-                if counts["MINER"] < 3:
+                if counts["MINER"] < target_miners:
                     miner_sc += 130.0
                 else:
                     # Target ~70% of post-core fleet as heavy-armored STANDARD knights
@@ -2103,17 +2237,18 @@ class IgrisBot:
                 if best_sc >= min_margin and bank >= self.cost(best_cls):
                     chosen_spawn = best_cls
 
-        # Reserve funds to snap-buy ARMOR Lv2 / Lv3 once 3 miners + 2 knights exist
+        # Reserve funds to snap-buy ARMOR Lv2 / Lv3 once eco core + 2 knights exist
         if (
             chosen_upgrade is None
             and chosen_spawn is not None
+            and chosen_spawn != "MINER"
             and armor_lv < armor_cap
-            and counts["MINER"] >= 3
+            and counts["MINER"] >= target_miners
             and counts["STANDARD"] >= 2
             and rem >= 45
         ):
             needed_armor_cost = self.upgrade_cost(armor_lv + 1)
-            if bank >= int(needed_armor_cost * 0.55) and bank < needed_armor_cost + 60:
+            if bank >= int(needed_armor_cost * 0.65) and bank < needed_armor_cost + 50:
                 chosen_spawn = None
 
         if chosen_upgrade is not None:
@@ -2556,9 +2691,14 @@ class IgrisBot:
             if c["cls"] == "CARRIER" and c["id"] not in moved_set and c["cargo"] < self.cargo_cap("CARRIER")
         ]
         carrier_room_left = {c["id"]: self.cargo_cap("CARRIER") - c["cargo"] for c in stationary_carriers}
+        def worker_sort_key(r):
+            cap = self.cargo_cap(r["cls"])
+            tier = 0 if r["cargo"] >= cap else (1 if r["cargo"] >= int(cap * 0.7) else 2)
+            return (tier, home_dist[r["idx"]], -r["cargo"])
+
         workers = sorted(
             (r for r in self.my_rovers if r["id"] not in acted),
-            key=lambda r: (0 if r["cargo"] >= self.cargo_cap(r["cls"]) else 1, home_dist[r["idx"]], -r["cargo"]),
+            key=worker_sort_key,
         )
 
         designated_raider_ids = set()
@@ -2923,6 +3063,8 @@ class IgrisBot:
                 prey_weapon_lv,
                 drainable,
                 bank=bank,
+                hunt_ready=hunt_ready,
+                siege_ready=siege_ready,
             )
         )
         return cmds

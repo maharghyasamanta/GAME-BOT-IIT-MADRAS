@@ -435,6 +435,84 @@ class PurePythonBotTests(unittest.TestCase):
         self.assertEqual(out_lines[0], "READY")
         self.assertIn("U ARMOR", out_lines[1])
 
+    def test_igris_python_win_required_30pct_utilities(self):
+        igris_disk_path = os.path.join(ROOT, "src", "game", "bots", "MAHARGHYA", "igris.py")
+        spec = importlib.util.spec_from_file_location("igris_py_util_test", igris_disk_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        def run_once(init_txt, turn_txt):
+            old_stdin = sys.stdin
+            try:
+                sys.stdin = io.StringIO(init_txt + turn_txt)
+                bot = mod.IgrisBot()
+                bot.read_turn()
+                return bot.decide()
+            finally:
+                sys.stdin = old_stdin
+
+        # 1) WEAPON within 30% utility allowance when enemy leads in WEAPON tech
+        all_cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
+        cmds_w = run_once(
+            build_init_frame(w=12, h=12),
+            build_turn_frame(
+                turn=40,
+                players=[(0, 260, 1, [0, 1, 1, 0, 0]), (1, 200, 1, [0, 1, 2, 2, 0])],
+                rovers=[
+                    (1, 0, 2, 2, 100, 0, "MINER", 0),
+                    (2, 0, 2, 3, 100, 0, "MINER", 0),
+                    (3, 0, 3, 2, 100, 0, "MINER", 0),
+                    (4, 0, 5, 5, 140, 0, "STANDARD", 0),
+                    (5, 0, 5, 6, 140, 0, "STANDARD", 0),
+                    (6, 0, 6, 5, 140, 0, "STANDARD", 0),
+                ],
+                cells=all_cells,
+            ),
+        )
+        self.assertIn("U WEAPON", cmds_w, f"Igris should pick WEAPON in 30% window when out-teched: {cmds_w}")
+
+        # 2) SENSOR post-ARMOR Lv.3 when fog frontier + hazards + enemy sensor require vision
+        vis_cells = [(x, y, ".", 0, 0) for y in range(5) for x in range(5)]
+        cmds_s = run_once(
+            build_init_frame(w=12, h=12, extra_cfg={"hazard_pct": 5}),
+            build_turn_frame(
+                turn=70,
+                players=[(0, 500, 1, [3, 3, 3, 3, 0]), (1, 200, 1, [0, 0, 1, 0, 1])],
+                rovers=[
+                    (1, 0, 2, 2, 200, 0, "MINER", 0),
+                    (2, 0, 2, 3, 200, 0, "MINER", 0),
+                    (3, 0, 3, 2, 200, 0, "MINER", 0),
+                    (4, 0, 3, 3, 220, 0, "STANDARD", 0),
+                ],
+                cells=vis_cells,
+            ),
+        )
+        self.assertIn("U SENSOR", cmds_s, f"Igris should pick SENSOR when fog/hazards require vision: {cmds_s}")
+
+        # 3) CARGO post-ARMOR Lv.3 on long-haul rich ore map
+        ore_cells = [
+            (x, y, ".", 600 if (x, y) in ((8, 9), (9, 8), (9, 9)) else 0, 0)
+            for y in range(12)
+            for x in range(12)
+        ]
+        cmds_c = run_once(
+            build_init_frame(w=12, h=12),
+            build_turn_frame(
+                turn=70,
+                players=[(0, 400, 1, [0, 3, 3, 3, 1]), (1, 100, 1, [1, 0, 0, 0, 0])],
+                rovers=[
+                    (1, 0, 2, 2, 200, 0, "MINER", 0),
+                    (2, 0, 2, 3, 200, 0, "MINER", 0),
+                    (3, 0, 3, 2, 200, 0, "MINER", 0),
+                    (4, 0, 3, 3, 220, 0, "STANDARD", 0),
+                ],
+                cells=ore_cells,
+            ),
+        )
+        self.assertIn("U CARGO", cmds_c, f"Igris should pick CARGO on long-haul rich ore maps: {cmds_c}")
+
 
 if __name__ == "__main__":
     unittest.main()
+

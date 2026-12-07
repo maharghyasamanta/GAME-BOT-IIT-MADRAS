@@ -55,7 +55,7 @@ export const PythonBotView: React.FC = () => {
             Pure Python 3 Stdlib Bots (Igris & Legend)
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Igris (70% ARMOR Lv.3 vanguard) and Legend Eliminator in pure Python stdlib, strict stdin/stdout protocol, and sub-250 ms pathfinding.
+            Igris (70% ARMOR Lv.3 + 30% win-required CARGO / DRILL / WEAPON / SENSOR) and Legend Eliminator in pure Python stdlib with sub-250 ms pathfinding.
           </p>
           <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
             <div className="border border-slate-100 rounded p-2">
