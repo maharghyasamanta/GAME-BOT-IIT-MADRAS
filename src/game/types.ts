@@ -5,6 +5,7 @@ export type RoverClass = 'STANDARD' | 'MINER' | 'CARRIER' | 'SCOUT';
 export const ROVER_CLASSES: RoverClass[] = ['STANDARD', 'MINER', 'CARRIER', 'SCOUT'];
 
 export type BotProfileId =
+  | 'igris'
   | 'legend'
   | 'legend_2'
   | 'conquest_heuristic'

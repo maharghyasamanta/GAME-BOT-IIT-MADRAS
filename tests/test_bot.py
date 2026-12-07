@@ -367,6 +367,74 @@ class PurePythonBotTests(unittest.TestCase):
         self.assertEqual(out_lines[0], "READY")
         self.assertIn("S MINER", out_lines[1])
 
+    def test_igris_python_armor_lv3_and_file_parity(self):
+        with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:
+            ts_code = f.read()
+        m = re.search(r"export const IGRIS_PY_SOURCE = String\.raw`(.*?)`;\s*\n", ts_code, re.S)
+        self.assertIsNotNone(m, "Could not extract IGRIS_PY_SOURCE from src/game/botSource.ts")
+        igris_src = m.group(1)
+
+        igris_disk_path = os.path.join(ROOT, "src", "game", "bots", "MAHARGHYA", "igris.py")
+        with open(igris_disk_path, "r", encoding="utf-8") as f:
+            disk_src = f.read()
+        self.assertEqual(igris_src, disk_src, "IGRIS_PY_SOURCE in botSource.ts must match src/game/bots/MAHARGHYA/igris.py")
+
+        tree = ast.parse(igris_src)
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module.split(".")[0])
+        self.assertTrue(imports <= {"sys", "time", "collections"}, f"Unexpected imports in igris.py: {imports}")
+
+        spec = importlib.util.spec_from_file_location("igris_py_bot", igris_disk_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        init_txt = build_init_frame(w=12, h=12)
+        cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
+        # ARMOR Lv.2 -> Lv.3 (cost 600, bank 700), rover 1 at 50/180 HP (< 30%) threatened by enemy 99 at (5,4)
+        lv = [0, 1, 2, 0, 0]
+        turn_txt = build_turn_frame(
+            turn=60,
+            players=[(0, 700, 1, lv), (1, 300, 1, [0, 1, 1, 0, 0])],
+            rovers=[
+                (1, 0, 5, 5, 50, 0, "STANDARD", 0),
+                (2, 0, 2, 2, 180, 0, "MINER", 0),
+                (3, 0, 2, 3, 180, 0, "MINER", 0),
+                (4, 0, 3, 2, 180, 0, "MINER", 0),
+                (99, 1, 5, 4, 100, 0, "STANDARD", 0),
+            ],
+            cells=cells,
+        )
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO(init_txt + turn_txt)
+            bot = mod.IgrisBot()
+            bot.read_turn()
+            cmds = bot.decide()
+        finally:
+            sys.stdin = old_stdin
+
+        self.assertIn("U ARMOR", cmds, f"Igris must upgrade ARMOR Lv.2 -> Lv.3 when funded: {cmds}")
+        r1_moves = [c for c in cmds if c.startswith("M 1 ")]
+        self.assertTrue(r1_moves and r1_moves[0] in ("M 1 W", "M 1 S"), f"Low-HP armored knight (<30%) should retreat: {cmds}")
+
+        proc = subprocess.run(
+            [sys.executable, igris_disk_path],
+            input=init_txt + turn_txt,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(proc.returncode, 0, f"igris.py exited non-zero on EOF: stderr={proc.stderr}")
+        out_lines = proc.stdout.strip().splitlines()
+        self.assertEqual(out_lines[0], "READY")
+        self.assertIn("U ARMOR", out_lines[1])
+
 
 if __name__ == "__main__":
     unittest.main()

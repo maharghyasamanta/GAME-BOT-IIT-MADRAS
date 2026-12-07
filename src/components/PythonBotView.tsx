@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, Terminal } from 'lucide-react';
-import { BOT_CMD_SOURCE, BOT_PY_SOURCE, BOT_STRATEGY_SECTIONS, STARTER_PYTHON_PY_SOURCE } from '../game/botSource';
+import {
+  BOT_CMD_SOURCE,
+  BOT_PY_SOURCE,
+  BOT_STRATEGY_SECTIONS,
+  IGRIS_PY_SOURCE,
+  STARTER_PYTHON_PY_SOURCE,
+} from '../game/botSource';
 
-type BotFileKey = 'bot.py' | 'starter_python.py' | 'bot.cmd';
+type BotFileKey = 'igris.py' | 'bot.py' | 'starter_python.py' | 'bot.cmd';
 
 export const PythonBotView: React.FC = () => {
-  const [activeFile, setActiveFile] = useState<BotFileKey>('bot.py');
+  const [activeFile, setActiveFile] = useState<BotFileKey>('igris.py');
   const [copied, setCopied] = useState(false);
 
   const source =
-    activeFile === 'bot.py'
-      ? BOT_PY_SOURCE
-      : activeFile === 'starter_python.py'
-        ? STARTER_PYTHON_PY_SOURCE
-        : BOT_CMD_SOURCE;
+    activeFile === 'igris.py'
+      ? IGRIS_PY_SOURCE
+      : activeFile === 'bot.py'
+        ? BOT_PY_SOURCE
+        : activeFile === 'starter_python.py'
+          ? STARTER_PYTHON_PY_SOURCE
+          : BOT_CMD_SOURCE;
   const lines = source.split('\n');
 
   const handleCopy = async () => {
@@ -44,10 +52,10 @@ export const PythonBotView: React.FC = () => {
       <div className="lg:col-span-4 space-y-4">
         <div className="bg-white border border-slate-200 rounded-md p-4">
           <h2 className="text-base font-semibold text-slate-900">
-            Pure Python 3 Stdlib Eliminator
+            Pure Python 3 Stdlib Bots (Igris & Legend)
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Eliminator nature with hunter-killer pursuit and vault raiding, zero AI calls, strict stdin/stdout protocol, and sub-250 ms pathfinding.
+            Igris (70% ARMOR Lv.3 vanguard) and Legend Eliminator in pure Python stdlib, strict stdin/stdout protocol, and sub-250 ms pathfinding.
           </p>
           <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
             <div className="border border-slate-100 rounded p-2">
@@ -105,7 +113,7 @@ export const PythonBotView: React.FC = () => {
       <div className="lg:col-span-8 bg-white border border-slate-200 rounded-md flex flex-col overflow-hidden">
         <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1">
-            {(['bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
+            {(['igris.py', 'bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
               <button
                 key={file}
                 type="button"

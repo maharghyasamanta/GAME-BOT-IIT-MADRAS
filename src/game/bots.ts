@@ -1,6 +1,7 @@
 import { BotController } from './engine';
 import { BotProfileId } from './types';
 import { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
+import { IgrisBot } from './bots/MAHARGHYA/igris';
 import { LegendBot } from './bots/MAHARGHYA/legend';
 import { Legend2Bot } from './bots/MAHARGHYA/legend2';
 import { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
@@ -12,6 +13,7 @@ import { OmniBot } from './bots/KULDEEP/omniBot';
 
 export { BaseBotMemory } from './bots/base';
 export { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
+export { IgrisBot } from './bots/MAHARGHYA/igris';
 export { LegendBot } from './bots/MAHARGHYA/legend';
 export { Legend2Bot } from './bots/MAHARGHYA/legend2';
 export { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
@@ -23,6 +25,8 @@ export { OmniBot } from './bots/KULDEEP/omniBot';
 
 export function createBotController(id: BotProfileId): BotController {
   switch (id) {
+    case 'igris':
+      return new IgrisBot();
     case 'legend':
       return new LegendBot();
     case 'legend_2':
@@ -45,6 +49,11 @@ export function createBotController(id: BotProfileId): BotController {
 }
 
 export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: string }> = [
+  {
+    id: 'igris',
+    label: 'Igris (Python / 70% Armor Lv.3)',
+    tagline: '70% ARMOR Lv.3 vanguard: rushes A3 (220 HP knights), fields 70% armored STANDARD squad, tanks 70% HP before retreat',
+  },
   {
     id: 'legend',
     label: 'Legend',

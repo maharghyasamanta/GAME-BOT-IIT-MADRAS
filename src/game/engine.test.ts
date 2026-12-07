@@ -690,3 +690,85 @@ test('4-player matches respect custom max_turns configuration', () => {
   assert.ok(rLong.turns[rLong.turns.length - 1].turn > 300);
 });
 
+test('IgrisBot prioritizes ARMOR Lv.3 (70% armor focus) and defeats benchmark opponents', () => {
+  for (const mapId of ['m01', 'm06', 'm09']) {
+    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    const res = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('igris'),
+      createBotController('starter_python_plus'),
+    ]);
+    assert.equal(res.winner, 0, `${mapId}: Igris should defeat Starter Python (Focus + Armor)`);
+    assert.equal(
+      res.finalPlayers[0].levels.ARMOR,
+      3,
+      `${mapId}: Igris must reach ARMOR Lv.3 (got ${res.finalPlayers[0].levels.ARMOR})`
+    );
+  }
+
+  // Deterministic replay & win against Conquest Heuristic
+  const m06 = TOURNAMENT_MAPS.find((m) => m.id === 'm06')!;
+  const m06Cfg = createDefaultConfig({ width: m06.width, height: m06.height });
+  const r1 = runMatch(m06.id, m06Cfg, m06.seed, [
+    createBotController('igris'),
+    createBotController('conquest_heuristic'),
+  ]);
+  const r2 = runMatch(m06.id, m06Cfg, m06.seed, [
+    createBotController('igris'),
+    createBotController('conquest_heuristic'),
+  ]);
+  assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+  assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+  assert.equal(r1.winner, 0, 'm06: Igris should defeat Conquest Heuristic');
+  assert.equal(r1.finalPlayers[0].levels.ARMOR, 3, 'm06: Igris must reach ARMOR Lv.3');
+});
+
+test('IgrisBot upgrades ARMOR Lv.3 when funded and tanks down to 30% HP before retreating', () => {
+  const cfg = createDefaultConfig({ width: 12, height: 12 });
+  const N = 144;
+  const view: BotPerception = {
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 60,
+    config: cfg,
+    vaults: [
+      [1, 1],
+      [10, 10],
+    ],
+    players: [
+      { bank: 700, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 2, WEAPON: 0, SENSOR: 0 } },
+      { bank: 300, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 1, WEAPON: 0, SENSOR: 0 } },
+    ],
+    myRovers: [
+      // At ARMOR Lv.2, STANDARD maxHp = 180. Rover 1 has 50 HP (< 30% of 180 = 54) next to enemy 99 -> must retreat
+      { id: 1, owner: 0, x: 5, y: 5, hp: 50, maxHp: 180, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 2, owner: 0, x: 2, y: 2, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 3, owner: 0, x: 2, y: 3, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 3, y: 2, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+    ],
+    enemies: [
+      { id: 99, owner: 1, x: 5, y: 4, hp: 100, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    visibleMask: new Uint8Array(N).fill(1),
+    sensedMask: new Uint8Array(N).fill(1),
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock: new Uint8Array(N),
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt: new Int32Array(N).fill(-1),
+    portals: [],
+  };
+
+  const dec = createBotController('igris').decide(view);
+  assert.equal(dec.upgrade, 'ARMOR', 'Igris with ARMOR Lv.2 and 700 bank must prioritize ARMOR Lv.3');
+  const r1Act = dec.acts.get(1);
+  assert.ok(r1Act && r1Act.kind === 'M' && (r1Act.dir === 2 || r1Act.dir === 3), 'Low-HP STANDARD (<30% of maxHp) must retreat toward vault (1,1)');
+});
+
+
