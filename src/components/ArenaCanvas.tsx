@@ -132,8 +132,12 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cw = size.width;
     const ch = size.height;
-    canvas.width = cw * dpr;
-    canvas.height = ch * dpr;
+    const targetW = cw * dpr;
+    const targetH = ch * dpr;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Clear backdrop

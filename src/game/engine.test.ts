@@ -890,4 +890,65 @@ test('IgrisBot allocates 30% utility upgrades dynamically to WEAPON, SENSOR, or 
   assert.equal(decCargo.upgrade, 'CARGO', 'Igris should select CARGO on long-haul rich ore maps when needed to win');
 });
 
+import {
+  aggregateStandings,
+  formatBattleResultsCsv,
+  runMapBattleSync,
+} from './tournamentRunner';
+import { BotProfileId } from './types';
 
+test('tournamentRunner aggregates 2P and 4P map results, skips snapshot allocation, and exports valid CSV', () => {
+  const subset = TOURNAMENT_MAPS.slice(0, 3); // m01, m02, m03
+  const labels: Record<BotProfileId, string> = {
+    igris: 'Igris',
+    legend: 'Legend',
+    legend_2: 'Legend 2.0',
+    conquest_heuristic: 'Conquest Heuristic',
+    starter_python_plus: 'Starter Python+',
+    starter_python: 'Starter Python',
+    starter_cpp: 'Starter C++',
+    omni_bot: 'Omni Bot',
+    killer_bot: 'Killer Bot',
+    killer_bot_2: 'Killer Bot 2.0',
+  };
+
+  const results2p = subset.map((spec) =>
+    runMapBattleSync(spec, 2, 120, ['legend', 'starter_python'])
+  );
+  assert.equal(results2p.length, 3);
+  for (let i = 0; i < subset.length; i++) {
+    assert.equal(results2p[i].mapId, subset[i].id);
+    assert.equal(results2p[i].players.length, 2);
+    assert.ok(results2p[i].turnsPlayed > 0 && results2p[i].turnsPlayed <= 120);
+  }
+
+  const standings2p = aggregateStandings(results2p, 2, ['legend', 'starter_python'], labels);
+  assert.equal(standings2p.length, 2);
+  assert.equal(standings2p[0].wins + standings2p[0].ties + standings2p[0].losses, 3);
+  assert.ok(standings2p[0].totalBank >= 0);
+
+  const csv = formatBattleResultsCsv(results2p);
+  const csvLines = csv.trim().split('\n');
+  assert.equal(csvLines.length, 4);
+  assert.ok(csvLines[0].includes('P0_Bank') && csvLines[0].includes('P1_Bank'));
+
+  // Verify 4P batch summary + advanceWithBudget bounded execution
+  const m01 = TOURNAMENT_MAPS[0];
+  const sum4p = runMapBattleSync(m01, 4, 60, ['igris', 'legend', 'conquest_heuristic', 'starter_cpp']);
+  assert.equal(sum4p.players.length, 4);
+  assert.equal(sum4p.turnsPlayed, 60);
+
+  const cfg = createDefaultConfig({ width: m01.width, height: m01.height, max_turns: 40 });
+  const budgeted = new MatchSession(
+    m01.id,
+    cfg,
+    m01.seed,
+    [createBotController('legend'), createBotController('starter_python')],
+    { recordSnapshots: false }
+  );
+  while (!budgeted.advanceWithBudget(10, 50)) {
+    // loop until completion
+  }
+  assert.equal(budgeted.turns.length, 0, 'recordSnapshots: false must not retain turn snapshot arrays');
+  assert.equal(budgeted.isFinished, true);
+});

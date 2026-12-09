@@ -746,13 +746,21 @@ export class MatchSession {
   readonly bots: BotController[];
   readonly engine: GameEngine;
   readonly turns: TurnSnapshot[];
+  readonly recordSnapshots: boolean;
   private startTime: number;
 
-  constructor(mapId: string, cfg: GameConfig, seed: number, bots: BotController[]) {
+  constructor(
+    mapId: string,
+    cfg: GameConfig,
+    seed: number,
+    bots: BotController[],
+    options?: { recordSnapshots?: boolean }
+  ) {
     this.mapId = mapId;
     this.cfg = cfg;
     this.seed = seed;
     this.bots = bots;
+    this.recordSnapshots = options?.recordSnapshots ?? true;
     this.startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.engine = new GameEngine(
       cfg,
@@ -760,7 +768,7 @@ export class MatchSession {
       seed,
       bots.map((b, i) => ({ name: `${b.name} (P${i})`, botId: b.id }))
     );
-    this.turns = [this.engine.snapshot()];
+    this.turns = this.recordSnapshots ? [this.engine.snapshot()] : [];
   }
 
   get isFinished(): boolean {
@@ -788,8 +796,22 @@ export class MatchSession {
         }
       }
       this.engine.step(inputs);
-      this.turns.push(this.engine.snapshot());
+      if (this.recordSnapshots) {
+        this.turns.push(this.engine.snapshot());
+      }
       steps++;
+    }
+    return this.isFinished;
+  }
+
+  advanceWithBudget(maxSteps: number, budgetMs: number): boolean {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let steps = 0;
+    while (!this.isFinished && steps < maxSteps) {
+      this.advance(1);
+      steps++;
+      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      if (elapsed >= budgetMs) break;
     }
     return this.isFinished;
   }

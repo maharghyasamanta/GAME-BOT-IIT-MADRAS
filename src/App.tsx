@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -15,6 +16,7 @@ import {
   Swords,
   Trophy,
 } from 'lucide-react';
+import { AllMapsBattlesView } from './components/AllMapsBattlesView';
 import { ArenaCanvas, buildTileInspection, MapLayerOptions, TEAM_COLORS } from './components/ArenaCanvas';
 import { PythonBotView } from './components/PythonBotView';
 import { ScoreTrajectory } from './components/ScoreTrajectory';
@@ -24,7 +26,7 @@ import { MatchSession } from './game/engine';
 import { TOURNAMENT_MAPS, createDefaultConfig } from './game/maps';
 import { BotProfileId, MatchReplay, TurnEvent, UPGRADE_NAMES } from './game/types';
 
-type WorkspaceTab = 'arena' | 'maps' | 'bot';
+type WorkspaceTab = 'arena' | 'maps' | 'all_battles' | 'bot';
 
 const UPGRADE_ABBR: Record<string, string> = {
   CARGO: 'C',
@@ -132,7 +134,9 @@ export default function App() {
     [layers, effectivePerspective]
   );
 
-  // Start incremental simulation session whenever setup changes
+  const [sessionToken, setSessionToken] = useState(0);
+
+  // Initialize a fresh Arena simulation session whenever setup changes
   useEffect(() => {
     const cfg = createDefaultConfig({
       width: activeMapSpec.width,
@@ -151,17 +155,25 @@ export default function App() {
     setSelectedCoords(null);
     setReplay(session.toReplay());
     setSimProgress({ computed: 0, total: cfg.max_turns, done: false });
+    setSessionToken((n) => n + 1);
+  }, [activeMapSpec, effectiveSeed, playerCount, effectiveMaxTurns, botSelections, runNonce]);
+
+  // Incrementally advance the Arena session in ~12ms slices while Arena tab is active
+  useEffect(() => {
+    if (activeTab !== 'arena') return;
+    const session = sessionRef.current;
+    if (!session || session.isFinished) return;
 
     let cancelled = false;
     let timerId: number | null = null;
 
     const pump = () => {
       if (cancelled) return;
-      const done = session.advance(12);
+      const done = session.advanceWithBudget(12, 12);
       setReplay(session.toReplay());
       setSimProgress({
         computed: session.engine.turn,
-        total: cfg.max_turns,
+        total: session.cfg.max_turns,
         done,
       });
       if (!done) {
@@ -175,7 +187,7 @@ export default function App() {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [activeMapSpec, effectiveSeed, playerCount, effectiveMaxTurns, botSelections, runNonce]);
+  }, [activeTab, sessionToken]);
 
   const maxComputedIdx = Math.max(0, replay.turns.length - 1);
   const clampedTurnIdx = Math.min(turnIdx, maxComputedIdx);
@@ -222,13 +234,24 @@ export default function App() {
     setRunNonce((n) => n + 1);
   };
 
-  const handleBotChange = (playerIdx: number, botId: BotProfileId) => {
+  const handleBotChange = useCallback((playerIdx: number, botId: BotProfileId) => {
     setBotSelections((prev) => {
       const next = [...prev];
       next[playerIdx] = botId;
       return next;
     });
-  };
+  }, []);
+
+  const handlePlayerCountChange = useCallback((cnt: 2 | 4) => {
+    setPlayerCount(cnt);
+    setLayers((prev) => (prev.perspective >= cnt ? { ...prev, perspective: -1 } : prev));
+  }, []);
+
+  const handleTurns4pChange = useCallback((nextTurns: number) => {
+    const clamped = Math.min(2000, Math.max(20, Math.round(nextTurns)));
+    setTurns4p(clamped);
+    setTurns4pInput(String(clamped));
+  }, []);
 
   const playerNames = replay.finalPlayers.map((p) => p.name);
 
@@ -275,6 +298,18 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('all_battles')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'all_battles'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>All Battles</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('bot')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'bot'
@@ -306,6 +341,18 @@ export default function App() {
         <TournamentMapsView
           activeMapId={selectedMapId}
           onSelectMap={handleSelectMapFromTable}
+        />
+      )}
+
+      {activeTab === 'all_battles' && (
+        <AllMapsBattlesView
+          playerCount={playerCount}
+          turns4p={turns4p}
+          botSelections={botSelections}
+          onPlayerCountChange={handlePlayerCountChange}
+          onTurns4pChange={handleTurns4pChange}
+          onBotChange={handleBotChange}
+          onWatchMap={handleSelectMapFromTable}
         />
       )}
 
@@ -431,19 +478,20 @@ export default function App() {
                       max={2000}
                       step={50}
                       value={turns4pInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setTurns4pInput(raw);
-                        const parsed = Math.round(Number(raw));
-                        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 20 && parsed <= 2000) {
-                          setTurns4p(parsed);
-                        }
-                      }}
+                      onChange={(e) => setTurns4pInput(e.target.value)}
                       onBlur={() => {
                         const parsed = Math.round(Number(turns4pInput));
                         const clamped = Number.isFinite(parsed) ? Math.min(2000, Math.max(20, parsed)) : turns4p;
                         setTurns4p(clamped);
                         setTurns4pInput(String(clamped));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const parsed = Math.round(Number(turns4pInput));
+                          const clamped = Number.isFinite(parsed) ? Math.min(2000, Math.max(20, parsed)) : turns4p;
+                          setTurns4p(clamped);
+                          setTurns4pInput(String(clamped));
+                        }
                       }}
                       aria-label="4P max turns"
                       className="w-20 px-2 py-0.5 text-right text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500 tabular-nums"
