@@ -910,6 +910,10 @@ test('tournamentRunner aggregates 2P and 4P map results, skips snapshot allocati
     omni_bot: 'Omni Bot',
     killer_bot: 'Killer Bot',
     killer_bot_2: 'Killer Bot 2.0',
+    uno_v3: 'UNO v3',
+    uno_v4: 'UNO v4',
+    uno_v5: 'UNO v5',
+    apex_bot: 'APEX / Killer 3.0',
   };
 
   const results2p = subset.map((spec) =>
@@ -951,4 +955,47 @@ test('tournamentRunner aggregates 2P and 4P map results, skips snapshot allocati
   }
   assert.equal(budgeted.turns.length, 0, 'recordSnapshots: false must not retain turn snapshot arrays');
   assert.equal(budgeted.isFinished, true);
+});
+
+test('Kuldeep UNO v3, UNO v4, UNO v5, and APEX bots execute deterministic 2P and 4P matches cleanly', () => {
+  const m01 = TOURNAMENT_MAPS[0];
+  const cfg2p = createDefaultConfig({ width: m01.width, height: m01.height });
+
+  for (const [a, b] of [
+    ['uno_v3', 'uno_v4'],
+    ['uno_v5', 'apex_bot'],
+  ] as const) {
+    const r1 = runMatch(m01.id, cfg2p, m01.seed, [
+      createBotController(a),
+      createBotController(b),
+    ]);
+    const r2 = runMatch(m01.id, cfg2p, m01.seed, [
+      createBotController(a),
+      createBotController(b),
+    ]);
+    assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+    assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+    assert.equal(r1.turns.length, r2.turns.length);
+    assert.ok(r1.turns.length > 10);
+  }
+
+  const m09 = TOURNAMENT_MAPS[8];
+  const cfg4p = createDefaultConfig({ width: m09.width, height: m09.height, max_turns: 80 });
+  const r4p1 = runMatch(m09.id, cfg4p, m09.seed, [
+    createBotController('uno_v3'),
+    createBotController('uno_v4'),
+    createBotController('uno_v5'),
+    createBotController('apex_bot'),
+  ]);
+  const r4p2 = runMatch(m09.id, cfg4p, m09.seed, [
+    createBotController('uno_v3'),
+    createBotController('uno_v4'),
+    createBotController('uno_v5'),
+    createBotController('apex_bot'),
+  ]);
+  assert.equal(r4p1.finalPlayers.length, 4);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(r4p1.finalPlayers[i].bank, r4p2.finalPlayers[i].bank);
+  }
+  assert.ok(r4p1.turns.length > 10);
 });

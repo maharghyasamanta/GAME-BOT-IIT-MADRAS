@@ -10,6 +10,10 @@ import { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
 import { KillerBot } from './bots/KULDEEP/killerBot';
 import { KillerBot2 } from './bots/KULDEEP/killerBot2';
 import { OmniBot } from './bots/KULDEEP/omniBot';
+import { UnoV3Bot } from './bots/KULDEEP/unoV3';
+import { UnoV4Bot } from './bots/KULDEEP/unoV4';
+import { UnoV5Bot } from './bots/KULDEEP/unoV5';
+import { ApexBot } from './bots/KULDEEP/apexBot';
 
 export { BaseBotMemory } from './bots/base';
 export { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
@@ -22,6 +26,10 @@ export { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
 export { KillerBot } from './bots/KULDEEP/killerBot';
 export { KillerBot2 } from './bots/KULDEEP/killerBot2';
 export { OmniBot } from './bots/KULDEEP/omniBot';
+export { UnoV3Bot } from './bots/KULDEEP/unoV3';
+export { UnoV4Bot } from './bots/KULDEEP/unoV4';
+export { UnoV5Bot } from './bots/KULDEEP/unoV5';
+export { ApexBot } from './bots/KULDEEP/apexBot';
 
 export function createBotController(id: BotProfileId): BotController {
   switch (id) {
@@ -43,6 +51,14 @@ export function createBotController(id: BotProfileId): BotController {
       return new KillerBot();
     case 'killer_bot_2':
       return new KillerBot2();
+    case 'uno_v3':
+      return new UnoV3Bot();
+    case 'uno_v4':
+      return new UnoV4Bot();
+    case 'uno_v5':
+      return new UnoV5Bot();
+    case 'apex_bot':
+      return new ApexBot();
     default:
       return new ConquestHeuristicBot();
   }
@@ -98,5 +114,25 @@ export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: str
     id: 'killer_bot_2',
     label: 'Killer Bot 2.0 "Lion" (Kuldeep)',
     tagline: 'Economy-first hunters: contested resource scoring, team-fight flee/focus, vault ambush, and wall learning',
+  },
+  {
+    id: 'uno_v3',
+    label: 'UNO v3 (Kuldeep)',
+    tagline: 'Zero-bounce 2-pass conflict-free routing, army-first economy, and lethal focus fire',
+  },
+  {
+    id: 'uno_v4',
+    label: 'UNO v4 (Kuldeep)',
+    tagline: 'Instant map identification, oil-aware Dijkstra pathing, and Miner-to-Carrier relay handoffs',
+  },
+  {
+    id: 'uno_v5',
+    label: 'UNO v5 (Kuldeep)',
+    tagline: 'Army-latched endgame raids, rally staging, danger-weighted pathfinding, and dynamic raider siege',
+  },
+  {
+    id: 'apex_bot',
+    label: 'APEX / Killer 3.0 (Kuldeep)',
+    tagline: 'Scripted build-order ramp with Miner/Carrier relays, balanced upgrades, and coordinated vault siege',
   },
 ];

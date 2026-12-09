@@ -14,7 +14,11 @@ export type BotProfileId =
   | 'starter_cpp'
   | 'omni_bot'
   | 'killer_bot'
-  | 'killer_bot_2';
+  | 'killer_bot_2'
+  | 'uno_v3'
+  | 'uno_v4'
+  | 'uno_v5'
+  | 'apex_bot';
 
 export interface TournamentMapSpec {
   id: string;
