@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import { UNO_V5_PY_SOURCE } from './botSource';
 import { createBotController } from './bots';
 import { BotController, BotPerception, GameEngine, MatchSession, runMatch } from './engine';
 import { generateMap } from './mapGen';
 import { createDefaultConfig, TOURNAMENT_MAPS } from './maps';
+import { createZipBytes } from './zip';
 
 test('SplitMix64 map generator matches all 20 official tournament map metrics exactly', () => {
   for (const spec of TOURNAMENT_MAPS) {
@@ -1131,4 +1133,44 @@ test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 
   // Full 300-turn 2P parity on m01 and 80-turn 4P parity on m09
   verifyParity(0, 2, 0, ['uno_v5', 'starter_python'], 300);
   verifyParity(8, 4, 2, ['uno_v3', 'uno_v4', 'uno_v5', 'apex_bot'], 80);
+});
+
+test('createZipBytes produces valid archive with top-level bot.cmd and uno_v5.py executable by Python zipfile', () => {
+  const zipBytes = createZipBytes([
+    { name: 'bot.cmd', content: 'python3 uno_v5.py\n', mode: 0o100755 },
+    { name: 'uno_v5.py', content: UNO_V5_PY_SOURCE, mode: 0o100755 },
+  ]);
+
+  const pyVerifier = `
+import io, subprocess, sys, tempfile, zipfile
+data = sys.stdin.buffer.read()
+with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+    assert zf.testzip() is None, "CRC check failed"
+    names = zf.namelist()
+    assert names == ["bot.cmd", "uno_v5.py"], names
+    with tempfile.TemporaryDirectory() as d:
+        zf.extractall(d)
+        cmd = open(f"{d}/bot.cmd", "r", encoding="utf-8").read().strip().split()
+        init_txt = (
+            "INIT 0 2 12 12 300\\n"
+            "CONFIG 28\\n"
+            "spawn_cost 100\\nminer_cost 115\\ncarrier_cost 75\\nscout_cost 70\\n"
+            "miner_hp 80\\nminer_cargo 140\\nminer_mine 200\\nminer_attack 50\\n"
+            "carrier_hp 120\\ncarrier_cargo 300\\ncarrier_mine 0\\ncarrier_attack 50\\n"
+            "scout_hp 60\\nscout_cargo 50\\nscout_mine 50\\nscout_attack 50\\n"
+            "base_hp 100\\nbase_cargo 60\\nbase_mine 10\\nbase_attack 20\\n"
+            "up_hp 40\\nup_cargo 30\\nup_mine 5\\nup_attack 10\\n"
+            "up_cost_1 150\\nup_cost_2 300\\nup_cost_3 600\\nmax_level 3\\n"
+            "VAULTS 2\\n0 1 1\\n1 10 10\\nEND\\n"
+        )
+        proc = subprocess.run(cmd, cwd=d, input=init_txt, text=True, capture_output=True, timeout=5)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.strip() == "READY", proc.stdout
+print("ZIP_OK")
+`;
+  const out = execFileSync('python3', ['-c', pyVerifier], {
+    input: Buffer.from(zipBytes),
+    encoding: 'utf8',
+  });
+  assert.equal(out.trim(), 'ZIP_OK');
 });

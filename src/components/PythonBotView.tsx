@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Download, Terminal } from 'lucide-react';
+import { Archive, Check, Copy, Download, Terminal } from 'lucide-react';
 import {
   BOT_CMD_SOURCE,
   BOT_PY_SOURCE,
@@ -8,24 +8,57 @@ import {
   STARTER_PYTHON_PY_SOURCE,
   UNO_V5_PY_SOURCE,
 } from '../game/botSource';
+import { createZipBlob } from '../game/zip';
 
-type BotFileKey = 'igris.py' | 'uno_v5.py' | 'bot.py' | 'starter_python.py' | 'bot.cmd';
+type BotFileKey = 'uno_v5.py' | 'igris.py' | 'bot.py' | 'starter_python.py' | 'bot.cmd';
+
+const ZIP_BUNDLES: Record<
+  BotFileKey,
+  { zipName: string; pyName: string; pySource: string }
+> = {
+  'uno_v5.py': {
+    zipName: 'uno_v5.zip',
+    pyName: 'uno_v5.py',
+    pySource: UNO_V5_PY_SOURCE,
+  },
+  'igris.py': {
+    zipName: 'igris.zip',
+    pyName: 'igris.py',
+    pySource: IGRIS_PY_SOURCE,
+  },
+  'bot.py': {
+    zipName: 'legend.zip',
+    pyName: 'bot.py',
+    pySource: BOT_PY_SOURCE,
+  },
+  'starter_python.py': {
+    zipName: 'starter_python.zip',
+    pyName: 'starter_python.py',
+    pySource: STARTER_PYTHON_PY_SOURCE,
+  },
+  'bot.cmd': {
+    zipName: 'uno_v5.zip',
+    pyName: 'uno_v5.py',
+    pySource: UNO_V5_PY_SOURCE,
+  },
+};
 
 export const PythonBotView: React.FC = () => {
-  const [activeFile, setActiveFile] = useState<BotFileKey>('igris.py');
+  const [activeFile, setActiveFile] = useState<BotFileKey>('uno_v5.py');
   const [copied, setCopied] = useState(false);
 
   const source =
-    activeFile === 'igris.py'
-      ? IGRIS_PY_SOURCE
-      : activeFile === 'uno_v5.py'
-        ? UNO_V5_PY_SOURCE
+    activeFile === 'uno_v5.py'
+      ? UNO_V5_PY_SOURCE
+      : activeFile === 'igris.py'
+        ? IGRIS_PY_SOURCE
         : activeFile === 'bot.py'
           ? BOT_PY_SOURCE
           : activeFile === 'starter_python.py'
             ? STARTER_PYTHON_PY_SOURCE
             : BOT_CMD_SOURCE;
   const lines = source.split('\n');
+  const activeBundle = ZIP_BUNDLES[activeFile];
 
   const handleCopy = async () => {
     try {
@@ -37,8 +70,7 @@ export const PythonBotView: React.FC = () => {
     }
   };
 
-  const handleDownload = (filename: BotFileKey, content: string) => {
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const triggerDownload = (filename: string, blob: Blob) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -47,6 +79,19 @@ export const PythonBotView: React.FC = () => {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownload = (filename: BotFileKey, content: string) => {
+    triggerDownload(filename, new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  };
+
+  const handleDownloadZip = () => {
+    const { zipName, pyName, pySource } = activeBundle;
+    const zipBlob = createZipBlob([
+      { name: 'bot.cmd', content: `python3 ${pyName}\n`, mode: 0o100755 },
+      { name: pyName, content: pySource, mode: 0o100755 },
+    ]);
+    triggerDownload(zipName, zipBlob);
   };
 
   return (
@@ -116,7 +161,7 @@ export const PythonBotView: React.FC = () => {
       <div className="lg:col-span-8 bg-white border border-slate-200 rounded-md flex flex-col overflow-hidden">
         <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1">
-            {(['igris.py', 'uno_v5.py', 'bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
+            {(['uno_v5.py', 'igris.py', 'bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
               <button
                 key={file}
                 type="button"
@@ -134,7 +179,7 @@ export const PythonBotView: React.FC = () => {
               {lines.length} lines
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleCopy}
@@ -146,10 +191,18 @@ export const PythonBotView: React.FC = () => {
             <button
               type="button"
               onClick={() => handleDownload(activeFile, source)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-sky-600 bg-sky-600 text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download {activeFile}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadZip}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-sky-600 bg-sky-600 text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>Download {activeBundle.zipName}</span>
             </button>
           </div>
         </div>
