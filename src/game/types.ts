@@ -5,6 +5,7 @@ export type RoverClass = 'STANDARD' | 'MINER' | 'CARRIER' | 'SCOUT';
 export const ROVER_CLASSES: RoverClass[] = ['STANDARD', 'MINER', 'CARRIER', 'SCOUT'];
 
 export type BotProfileId =
+  | 'legend_3'
   | 'igris'
   | 'legend'
   | 'legend_2'
@@ -20,8 +21,45 @@ export type BotProfileId =
   | 'uno_v5'
   | 'apex_bot';
 
+export type MapSymmetry =
+  | 'rotational'
+  | 'horizontal'
+  | 'vertical'
+  | 'diagonal'
+  | 'quad'
+  | 'asymmetric';
+
+export type MapArchetype =
+  | 'tournament'
+  | 'standard'
+  | 'open_plains'
+  | 'labyrinth'
+  | 'choke_bridge'
+  | 'islands'
+  | 'fortress'
+  | 'central_king'
+  | 'dual_lane'
+  | 'diagonal_split'
+  | 'oil_swamp'
+  | 'minefield'
+  | 'portal_nexus'
+  | 'ore_rush'
+  | 'ore_scarcity'
+  | 'vault_brawl'
+  | 'marathon'
+  | 'asymmetric_siege'
+  | 'asymmetric_rich_vs_close'
+  | 'asymmetric_chaos'
+  | 'crossroads'
+  | 'spiral'
+  | 'checker_pillars';
+
 export interface TournamentMapSpec {
   id: string;
+  name?: string;
+  category?: 'official' | 'symmetric' | 'asymmetric';
+  symmetry?: MapSymmetry;
+  archetype?: MapArchetype;
   width: number;
   height: number;
   seed: number;
@@ -29,6 +67,7 @@ export interface TournamentMapSpec {
   rock_pct: number;
   mines: number;
   oil: number;
+  configOverrides?: Partial<GameConfig>;
 }
 
 export interface GameConfig {
@@ -41,6 +80,8 @@ export interface GameConfig {
   ore_peak: number;
   oil_pct: number;
   portal_pairs: number;
+  symmetry?: MapSymmetry;
+  archetype?: MapArchetype;
 
   start_bank: number;
   start_rovers: number;
@@ -107,6 +148,8 @@ export interface GeneratedMap {
   height: number;
   seed: number;
   players: number;
+  symmetry?: MapSymmetry;
+  archetype?: MapArchetype;
   rock: Uint8Array;
   hazard: Uint8Array;
   oil: Uint8Array;

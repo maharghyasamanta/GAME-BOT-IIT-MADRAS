@@ -1,10 +1,11 @@
 import { createBotController } from './bots';
 import { MatchSession } from './engine';
-import { createDefaultConfig } from './maps';
-import { BotProfileId, TournamentMapSpec, UpgradeType } from './types';
+import { buildConfigForSpec } from './maps';
+import { BotProfileId, MapSymmetry, TournamentMapSpec, UpgradeType } from './types';
 
 export interface MapBattlePlayerSummary {
   index: number;
+  spawnSlot?: number;
   name: string;
   botId: BotProfileId;
   bank: number;
@@ -27,8 +28,10 @@ export interface MapBattleSummary {
   seed: number;
   turnsPlayed: number;
   maxTurns: number;
-  winner: number; // -1 = tie
+  winner: number; // -1 = tie (indexed by lineup slot when normalized)
   durationMs: number;
+  swapped?: boolean; // true when lineup P0 spawned at Vault 1 and lineup P1 spawned at Vault 0
+  symmetry?: MapSymmetry;
   players: MapBattlePlayerSummary[];
 }
 
@@ -48,6 +51,10 @@ export interface AggregateBotStanding {
   totalKills: number;
   totalRaided: number;
   wipeoutsSuffered: number;
+  winsAsS0?: number;
+  runsAsS0?: number;
+  winsAsS1?: number;
+  runsAsS1?: number;
 }
 
 export function createMapBattleSession(
@@ -55,35 +62,41 @@ export function createMapBattleSession(
   playerCount: 2 | 4,
   maxTurns: number,
   botIds: BotProfileId[],
-  customSeed?: number
+  customSeed?: number,
+  swap2p = false
 ): MatchSession {
-  const cfg = createDefaultConfig({
-    width: spec.width,
-    height: spec.height,
-    max_turns: maxTurns,
-  });
+  const cfg = buildConfigForSpec(spec, { max_turns: maxTurns });
   const seed = customSeed ?? spec.seed;
-  const bots = Array.from({ length: playerCount }, (_, i) =>
-    createBotController(botIds[i] ?? 'conquest_heuristic')
-  );
+  const effectiveSwap = swap2p && playerCount === 2;
+  const bots = Array.from({ length: playerCount }, (_, i) => {
+    const lineupIdx = effectiveSwap ? 1 - i : i;
+    return createBotController(botIds[lineupIdx] ?? 'conquest_heuristic');
+  });
   return new MatchSession(spec.id, cfg, seed, bots, { recordSnapshots: false });
 }
 
-export function summarizeSession(session: MatchSession, durationMsOverride?: number): MapBattleSummary {
+export function summarizeSession(
+  session: MatchSession,
+  durationMsOverride?: number,
+  swap2p = false,
+  symmetry?: MapSymmetry
+): MapBattleSummary {
   const P = session.bots.length;
+  const effectiveSwap = swap2p && P === 2;
   const rk = session.engine.ranks();
-  let winner = -1;
+  let rawWinner = -1;
   let firsts = 0;
   for (let p = 0; p < P; p++) {
     if (rk[p] === 1) {
-      winner = p;
+      rawWinner = p;
       firsts++;
     }
   }
-  if (firsts !== 1 || P === 1) winner = -1;
+  if (firsts !== 1 || P === 1) rawWinner = -1;
 
-  const players: MapBattlePlayerSummary[] = session.engine.players.map((pl, idx) => ({
+  const rawPlayers: MapBattlePlayerSummary[] = session.engine.players.map((pl, idx) => ({
     index: pl.index,
+    spawnSlot: idx,
     name: pl.name,
     botId: pl.botId,
     bank: pl.bank,
@@ -99,6 +112,15 @@ export function summarizeSession(session: MatchSession, durationMsOverride?: num
     levels: { ...pl.levels },
   }));
 
+  // Normalize players[] and winner back to lineup slot [P0, P1] so both sides aggregate accurately per bot
+  const players: MapBattlePlayerSummary[] = effectiveSwap
+    ? [
+        { ...rawPlayers[1], index: 0, spawnSlot: 1 },
+        { ...rawPlayers[0], index: 1, spawnSlot: 0 },
+      ]
+    : rawPlayers;
+  const winner = effectiveSwap && rawWinner >= 0 ? 1 - rawWinner : rawWinner;
+
   return {
     mapId: session.mapId,
     width: session.cfg.width,
@@ -108,6 +130,8 @@ export function summarizeSession(session: MatchSession, durationMsOverride?: num
     maxTurns: session.cfg.max_turns,
     winner,
     durationMs: durationMsOverride ?? 1,
+    swapped: effectiveSwap,
+    symmetry,
     players,
   };
 }
@@ -117,13 +141,14 @@ export function runMapBattleSync(
   playerCount: 2 | 4,
   maxTurns: number,
   botIds: BotProfileId[],
-  customSeed?: number
+  customSeed?: number,
+  swap2p = false
 ): MapBattleSummary {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const session = createMapBattleSession(spec, playerCount, maxTurns, botIds, customSeed);
+  const session = createMapBattleSession(spec, playerCount, maxTurns, botIds, customSeed, swap2p);
   session.advance(maxTurns + 1);
   const elapsed = Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
-  return summarizeSession(session, elapsed);
+  return summarizeSession(session, elapsed, swap2p, spec.symmetry);
 }
 
 export function aggregateStandings(
@@ -145,13 +170,27 @@ export function aggregateStandings(
     let totalKills = 0;
     let totalRaided = 0;
     let wipeoutsSuffered = 0;
+    let winsAsS0 = 0;
+    let runsAsS0 = 0;
+    let winsAsS1 = 0;
+    let runsAsS1 = 0;
 
     for (const r of results) {
       const pl = r.players[idx];
       if (!pl) continue;
-      if (r.winner === idx) wins++;
+      const won = r.winner === idx;
+      if (won) wins++;
       else if (r.winner === -1 && pl.rank === 1) ties++;
       else losses++;
+
+      const spawn = pl.spawnSlot ?? idx;
+      if (spawn === 0) {
+        runsAsS0++;
+        if (won) winsAsS0++;
+      } else if (spawn === 1) {
+        runsAsS1++;
+        if (won) winsAsS1++;
+      }
 
       rankSum += pl.rank;
       totalBank += pl.bank;
@@ -177,6 +216,10 @@ export function aggregateStandings(
       totalKills,
       totalRaided,
       wipeoutsSuffered,
+      winsAsS0,
+      runsAsS0,
+      winsAsS1,
+      runsAsS1,
     };
   });
 }
@@ -194,6 +237,7 @@ export function formatBattleResultsCsv(results: MapBattleSummary[]): string {
   const pCount = results[0].players.length;
   const headers = [
     'Map',
+    'Side',
     'Width',
     'Height',
     'Seed',
@@ -202,6 +246,7 @@ export function formatBattleResultsCsv(results: MapBattleSummary[]): string {
     'Winner',
     ...Array.from({ length: pCount }, (_, i) => [
       `P${i}_Bot`,
+      `P${i}_Spawn`,
       `P${i}_Rank`,
       `P${i}_Bank`,
       `P${i}_Kills`,
@@ -211,9 +256,11 @@ export function formatBattleResultsCsv(results: MapBattleSummary[]): string {
 
   const lines = [headers.map(escapeCsvField).join(',')];
   for (const r of results) {
+    const sideStr = r.swapped ? 'Swapped (P0@S1)' : 'Normal (P0@S0)';
     const winnerStr = r.winner >= 0 ? `P${r.winner} (${r.players[r.winner]?.botId ?? ''})` : 'Tie';
     const row: Array<string | number> = [
       r.mapId,
+      sideStr,
       r.width,
       r.height,
       r.seed,
@@ -223,8 +270,10 @@ export function formatBattleResultsCsv(results: MapBattleSummary[]): string {
     ];
     for (let i = 0; i < pCount; i++) {
       const pl = r.players[i];
+      const spawn = pl?.spawnSlot ?? i;
       row.push(
         pl?.botId ?? '',
+        `S${spawn}`,
         pl?.rank ?? '',
         pl?.bank ?? 0,
         pl?.kills ?? 0,

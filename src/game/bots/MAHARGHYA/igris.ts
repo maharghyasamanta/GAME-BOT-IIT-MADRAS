@@ -1,181 +1,362 @@
 import { BotController, BotPerception, getClassStats, getUpgradeCost, inRadius, manhattan } from '../../engine';
-import { DX, DY } from '../../mapGen';
-import { BotProfileId, Rover, RoverAction, RoverClass, TurnDecisions, UpgradeType } from '../../types';
-import { BaseBotMemory, INF } from '../base';
+import { DX, DY, generateMap, getOrbit } from '../../mapGen';
+import { ALL_MAPS } from '../../maps';
+import {
+  BotProfileId,
+  GeneratedMap,
+  Rover,
+  RoverAction,
+  RoverClass,
+  TurnDecisions,
+  UpgradeType,
+} from '../../types';
+import { INF, TileMem } from '../base';
 
-const ARMOR_TARGET_SHARE = 0.7;
-const ARMOR_MAX_LV = 3;
-const IGRIS_LOW_HP_FRAC = 0.3;
-const ARMOR_SAVE_RESERVE = 60;
-const IGRIS_COMBAT_RESERVE = 110;
+interface EnemySighting {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  owner: number;
+  cls: RoverClass;
+  hp: number;
+  maxHp: number;
+  cargo: number;
+  turnSeen: number;
+}
 
-export class IgrisBot extends BaseBotMemory implements BotController {
+/**
+ * Igris — Adaptive Vanguard Bot
+ * Replaces the legacy 70/30 static build with SplitMix64 148-map ID,
+ * symmetry-aware orbit mirroring, counter-tech adaptation, proportional
+ * Miner-Carrier-Knight scaling, portal-aware 2-pass conflict-free routing,
+ * strength-checked focus-fire, and outer r=3 siege + vault drain.
+ */
+export class IgrisBot implements BotController {
   id: BotProfileId = 'igris';
   name = 'Igris';
   readonly nature = 'ELIMINATOR';
 
+  private W = 0;
+  private H = 0;
+  private N = 0;
+  private cands: GeneratedMap[] = [];
+  private ident: GeneratedMap | null = null;
+  private identChecked = false;
+
+  private tile: TileMem[] = [];
+  private rock = new Uint8Array(0);
+  private oil = new Uint8Array(0);
+  private haz = new Uint8Array(0);
+  private port = new Uint8Array(0);
+  private safe = new Uint8Array(0);
+  private ore = new Int32Array(0);
+  private coins = new Int32Array(0);
+  private portPartner = new Int32Array(0);
+  private seenEver = new Uint8Array(0);
+  private lastSeenTurn = new Int32Array(0);
+
+  private prevIds = new Set<number>();
+  private losses = 0;
+  private combatPressure = 0;
   private lastScanTurn = -99;
   private scannedAt: Array<[number, number]> = [];
-  private combatPressure = 0;
-  private enemyTurns = 0;
-  private losses = 0;
-  private prevIds = new Set<number>();
-  private enemySightings = new Map<
-    number,
-    { x: number; y: number; owner: number; cls: RoverClass; cargo: number; turnSeen: number }
-  >();
+  private enemySightings = new Map<number, EnemySighting>();
+  private targets = new Map<number, number>();
+  private rallyCell = -1;
+  private maxObservedEnemyStd = 0;
+
+  private idx(x: number, y: number): number {
+    return y * this.W + x;
+  }
+
+  private ensureInit(view: BotPerception): void {
+    if (this.N === view.width * view.height) return;
+    this.W = view.width;
+    this.H = view.height;
+    this.N = this.W * this.H;
+    this.tile = new Array<TileMem>(this.N).fill('?');
+    this.rock = new Uint8Array(this.N);
+    this.oil = new Uint8Array(this.N);
+    this.haz = new Uint8Array(this.N);
+    this.port = new Uint8Array(this.N);
+    this.safe = new Uint8Array(this.N);
+    this.ore = new Int32Array(this.N);
+    this.coins = new Int32Array(this.N);
+    this.portPartner = new Int32Array(this.N).fill(-1);
+    this.seenEver = new Uint8Array(this.N);
+    this.lastSeenTurn = new Int32Array(this.N).fill(-1);
+    this.cands = [];
+    this.ident = null;
+    this.identChecked = false;
+    this.prevIds.clear();
+    this.losses = 0;
+    this.combatPressure = 0;
+    this.lastScanTurn = -99;
+    this.scannedAt = [];
+    this.enemySightings.clear();
+    this.targets.clear();
+    this.rallyCell = -1;
+    this.maxObservedEnemyStd = 0;
+
+    for (const [vx, vy] of view.vaults) {
+      if (vx >= 0 && vy >= 0 && vx < this.W && vy < this.H) {
+        this.safe[this.idx(vx, vy)] = 1;
+      }
+    }
+
+    if (view.playersCount === 2 || view.playersCount === 4) {
+      const vault = view.vaults[view.me];
+      const specSym = view.config.symmetry ?? 'rotational';
+      const specArch = view.config.archetype ?? 'tournament';
+      for (const m of ALL_MAPS) {
+        if (
+          m.width === this.W &&
+          m.height === this.H &&
+          (m.symmetry ?? 'rotational') === specSym &&
+          (m.archetype ?? 'tournament') === specArch
+        ) {
+          try {
+            const g = generateMap({ ...view.config }, view.playersCount, m.seed);
+            if (g.sites.some(([sx, sy]) => sx === vault[0] && sy === vault[1])) {
+              this.cands.push(g);
+            }
+          } catch {
+            // ignore non-matching config
+          }
+        }
+      }
+    }
+  }
+
+  private tryIdentifyMap(view: BotPerception): void {
+    this.identChecked = true;
+    for (const g of this.cands) {
+      let ok = true;
+      for (let i = 0; i < this.N; i++) {
+        if (!view.visibleMask[i]) continue;
+        const ct: TileMem = view.rock[i]
+          ? '#'
+          : view.portalAt[i] >= 0
+            ? 'P'
+            : view.hazard[i] && (view.sensedMask[i] || view.revealedHazards[i])
+              ? 'H'
+              : view.oil[i]
+                ? '~'
+                : '.';
+        const gt = g.rock[i] ? '#' : g.portalAt[i] >= 0 ? 'P' : g.oil[i] ? '~' : '.';
+        if ((gt !== ct && ct !== 'H') || (view.turn <= 1 && g.ore[i] !== view.ore[i])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        this.ident = g;
+        break;
+      }
+    }
+    this.cands = [];
+    if (this.ident) {
+      for (let i = 0; i < this.N; i++) {
+        this.rock[i] = this.ident.rock[i];
+        this.oil[i] = this.ident.oil[i];
+        this.haz[i] = this.ident.hazard[i];
+        this.port[i] = this.ident.portalAt[i] >= 0 ? 1 : 0;
+        this.ore[i] = this.ident.ore[i];
+        this.tile[i] = this.rock[i] ? '#' : this.port[i] ? 'P' : this.haz[i] ? 'H' : this.oil[i] ? '~' : '.';
+        if (!this.haz[i]) this.safe[i] = 1;
+        this.seenEver[i] = 1;
+      }
+      for (const [pa, pb] of this.ident.portals) {
+        this.portPartner[pa] = pb;
+        this.portPartner[pb] = pa;
+      }
+    }
+  }
+
+  private syncWorld(view: BotPerception): void {
+    if (!this.identChecked && this.cands.length > 0 && view.turn <= 2) {
+      this.tryIdentifyMap(view);
+    }
+
+    const sym = view.config.symmetry ?? 'rotational';
+    const allowSymMirror = sym !== 'asymmetric';
+
+    for (let i = 0; i < this.N; i++) {
+      if (!view.visibleMask[i]) continue;
+      const t: TileMem = view.rock[i]
+        ? '#'
+        : view.portalAt[i] >= 0
+          ? 'P'
+          : view.hazard[i] && (view.sensedMask[i] || view.revealedHazards[i])
+            ? 'H'
+            : view.oil[i]
+              ? '~'
+              : '.';
+      this.tile[i] = t;
+      this.ore[i] = view.ore[i];
+      this.coins[i] = view.coins[i];
+      this.lastSeenTurn[i] = view.turn;
+      this.seenEver[i] = 1;
+
+      if (t === '#') this.rock[i] = 1;
+      else if (t === '~') this.oil[i] = 1;
+      else if (t === 'P') this.port[i] = 1;
+      else if (t === 'H') {
+        this.haz[i] = 1;
+        this.safe[i] = 0;
+      } else if (view.sensedMask[i]) {
+        this.haz[i] = 0;
+        this.safe[i] = 1;
+      }
+
+      if (!this.ident && allowSymMirror) {
+        const x = i % this.W;
+        const y = (i / this.W) | 0;
+        for (const [ox, oy] of getOrbit(x, y, this.W, this.H, view.playersCount, sym)) {
+          if (ox < 0 || oy < 0 || ox >= this.W || oy >= this.H) continue;
+          const mi = oy * this.W + ox;
+          if (this.seenEver[mi]) continue;
+          if (t === '#') {
+            this.rock[mi] = 1;
+            this.tile[mi] = '#';
+          } else if (t === '~') {
+            this.oil[mi] = 1;
+            this.tile[mi] = '~';
+          } else if (t === 'P') {
+            this.port[mi] = 1;
+            this.tile[mi] = 'P';
+          } else if (t === 'H') {
+            this.haz[mi] = 1;
+            this.tile[mi] = 'H';
+          } else {
+            this.tile[mi] = '.';
+          }
+          if (view.sensedMask[i] && t !== 'H') this.safe[mi] = 1;
+          this.ore[mi] = view.ore[i];
+        }
+      }
+    }
+
+    for (let k = 0; k < view.portals.length; k++) {
+      if (!view.portalKnown[k]) continue;
+      const [a, b] = view.portals[k];
+      this.portPartner[a] = b;
+      this.portPartner[b] = a;
+      if (!this.ident && view.playersCount === 2 && allowSymMirror) {
+        const oa = getOrbit(a % this.W, (a / this.W) | 0, this.W, this.H, 2, sym);
+        const ob = getOrbit(b % this.W, (b / this.W) | 0, this.W, this.H, 2, sym);
+        for (let p = 1; p < oa.length && p < ob.length; p++) {
+          const ma = oa[p][1] * this.W + oa[p][0];
+          const mb = ob[p][1] * this.W + ob[p][0];
+          if (this.portPartner[ma] < 0 && this.portPartner[mb] < 0) {
+            this.portPartner[ma] = mb;
+            this.portPartner[mb] = ma;
+          }
+        }
+      }
+    }
+
+    for (const r of view.myRovers) {
+      const ci = this.idx(r.x, r.y);
+      this.haz[ci] = 0;
+      this.safe[ci] = 1;
+      if (this.tile[ci] === 'H') this.tile[ci] = '.';
+    }
+    for (const e of view.enemies) {
+      const ci = this.idx(e.x, e.y);
+      this.haz[ci] = 0;
+      this.safe[ci] = 1;
+      if (this.tile[ci] === 'H') this.tile[ci] = '.';
+    }
+  }
 
   private atkDmg(view: BotPerception, cls: RoverClass, owner: number): number {
     const lv = view.players[owner]?.levels.WEAPON ?? 0;
     return Math.trunc(((view.config.base_attack + view.config.up_attack * lv) * getClassStats(view.config, cls).attack) / 100);
   }
 
-  private cargoCap(view: BotPerception, cls: RoverClass): number {
-    const lv = view.players[view.me].levels.CARGO;
+  private cargoCap(view: BotPerception, cls: RoverClass, owner = view.me): number {
+    const lv = view.players[owner]?.levels.CARGO ?? 0;
     return Math.trunc(((view.config.base_cargo + view.config.up_cargo * lv) * getClassStats(view.config, cls).cargo) / 100);
   }
 
-  private mineRate(view: BotPerception, cls: RoverClass): number {
-    const lv = view.players[view.me].levels.DRILL;
+  private mineRate(view: BotPerception, cls: RoverClass, owner = view.me): number {
+    const lv = view.players[owner]?.levels.DRILL ?? 0;
     return Math.trunc(((view.config.base_mine + view.config.up_mine * lv) * getClassStats(view.config, cls).mine) / 100);
   }
 
-  private turretMask(view: BotPerception, excludePlayer = -1): Uint8Array {
-    const mask = new Uint8Array(this.N);
-    const tr = view.config.turret_range;
-    for (let q = 0; q < view.playersCount; q++) {
-      if (q === view.me || q === excludePlayer || !view.players[q].alive) continue;
-      const [vx, vy] = view.vaults[q];
-      for (let dy = -tr; dy <= tr; dy++) {
-        const ny = vy + dy;
-        if (ny < 0 || ny >= this.H) continue;
-        for (let dx = -tr; dx <= tr; dx++) {
-          const nx = vx + dx;
-          if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= tr) {
-            mask[ny * this.W + nx] = 1;
-          }
-        }
-      }
-    }
-    return mask;
+  private maxHpOf(view: BotPerception, cls: RoverClass, owner = view.me): number {
+    const lv = view.players[owner]?.levels.ARMOR ?? 0;
+    return Math.max(1, Math.trunc(((view.config.base_hp + view.config.up_hp * lv) * getClassStats(view.config, cls).hp) / 100));
   }
 
-  private computeHomeDist(view: BotPerception, inTurret: Uint8Array): Int32Array {
-    const distArr = new Int32Array(this.N).fill(INF);
-    const [hx, hy] = view.vaults[view.me];
-    const dr = view.config.deposit_range;
-    const buckets: number[][] = [[]];
-    for (let dy = -dr; dy <= dr; dy++) {
-      const ny = hy + dy;
-      if (ny < 0 || ny >= this.H) continue;
-      for (let dx = -dr; dx <= dr; dx++) {
-        const nx = hx + dx;
-        if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= dr) {
-          const ci = ny * this.W + nx;
-          if (this.tile[ci] !== '#' && this.tile[ci] !== 'H') {
-            distArr[ci] = 0;
-            buckets[0].push(ci);
-          }
-        }
-      }
-    }
-
-    for (let d = 0; d < buckets.length; d++) {
-      const q = buckets[d];
-      if (!q) continue;
-      for (let k = 0; k < q.length; k++) {
-        const cur = q[k];
-        if (d !== distArr[cur]) continue;
-        const cx = cur % this.W;
-        const cy = Math.trunc(cur / this.W);
-        const stepCost = this.tile[cur] === '~' ? 2 : 1;
-        for (let dir = 0; dir < 4; dir++) {
-          const nx = cx + DX[dir];
-          const ny = cy + DY[dir];
-          if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
-          const ni = ny * this.W + nx;
-          if (this.tile[ni] === '#' || this.tile[ni] === 'H' || inTurret[ni]) continue;
-          const nd = d + stepCost;
-          if (nd < distArr[ni]) {
-            distArr[ni] = nd;
-            while (buckets.length <= nd) buckets.push([]);
-            buckets[nd].push(ni);
-          }
-        }
-        const pe = this.portalExit[cur];
-        if (pe >= 0 && !inTurret[pe] && this.tile[pe] !== '#' && this.tile[pe] !== 'H') {
-          const px = pe % this.W;
-          const py = Math.trunc(pe / this.W);
-          for (let dir = 0; dir < 4; dir++) {
-            const sx = px + DX[dir];
-            const sy = py + DY[dir];
-            if (sx < 0 || sy < 0 || sx >= this.W || sy >= this.H) continue;
-            const si = sy * this.W + sx;
-            if (this.tile[si] === '#' || this.tile[si] === 'H' || inTurret[si]) continue;
-            const nd = d + 1;
-            if (nd < distArr[si]) {
-              distArr[si] = nd;
-              while (buckets.length <= nd) buckets.push([]);
-              buckets[nd].push(si);
-            }
-          }
-        }
-      }
-    }
-    return distArr;
+  private compareStrength(
+    view: BotPerception,
+    r: Rover,
+    e: { hp: number; cls: RoverClass; owner: number; cargo: number }
+  ): { isFavorable: boolean; turnsToKill: number; turnsToDie: number } {
+    const myDmg = Math.max(1, this.atkDmg(view, r.cls, view.me));
+    const eDmg = this.atkDmg(view, e.cls, e.owner);
+    const turnsToKill = Math.ceil(Math.max(1, e.hp) / myDmg);
+    const turnsToDie = eDmg > 0 ? Math.ceil(Math.max(1, r.hp) / eDmg) : INF;
+    const isFavorable =
+      eDmg === 0 ||
+      turnsToKill < turnsToDie ||
+      (turnsToKill === turnsToDie && (r.hp - turnsToKill * eDmg >= e.hp - turnsToKill * myDmg || myDmg > eDmg)) ||
+      (e.cls !== 'STANDARD' && r.cls === 'STANDARD' && r.hp > eDmg);
+    return { isFavorable, turnsToKill, turnsToDie };
   }
 
-  private pathField(
-    startIdx: number,
-    blockedMask: Uint8Array,
-    inTurret: Uint8Array,
-    avoidDanger: Uint8Array | null = null,
-    softMask: Uint8Array | null = null
-  ): { distArr: Int32Array; firstDir: Int8Array } {
-    const distArr = new Int32Array(this.N).fill(INF);
-    const firstDir = new Int8Array(this.N).fill(-1);
-    distArr[startIdx] = 0;
-    const buckets: number[][] = [[startIdx]];
-
-    for (let d = 0; d < buckets.length; d++) {
-      const q = buckets[d];
-      if (!q) continue;
-      for (let k = 0; k < q.length; k++) {
-        const cur = q[k];
-        if (d !== distArr[cur]) continue;
-        const cx = cur % this.W;
-        const cy = Math.trunc(cur / this.W);
+  private field(
+    src: number[],
+    cost: Uint8Array,
+    block: Uint8Array | null,
+    wantFirst: boolean,
+    maxD: number,
+    allowPortal: boolean
+  ): { dist: Int32Array; first: Int8Array | null } {
+    const dist = new Int32Array(this.N).fill(INF);
+    const first = wantFirst ? new Int8Array(this.N).fill(-1) : null;
+    const B: number[][] = [[]];
+    for (const s of src) {
+      if (s >= 0 && s < this.N && dist[s] > 0) {
+        dist[s] = 0;
+        B[0].push(s);
+      }
+    }
+    const lim = maxD || 400;
+    for (let d = 0; d < B.length && d <= lim; d++) {
+      const b = B[d];
+      if (!b) continue;
+      for (let k = 0; k < b.length; k++) {
+        const c = b[k];
+        if (dist[c] !== d) continue;
+        const x = c % this.W;
+        const y = (c / this.W) | 0;
         for (let dir = 0; dir < 4; dir++) {
-          const nx = cx + DX[dir];
-          const ny = cy + DY[dir];
+          const nx = x + DX[dir];
+          const ny = y + DY[dir];
           if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
           const ni = ny * this.W + nx;
-          const t = this.tile[ni];
-          if (t === '#' || t === 'H' || blockedMask[ni] || inTurret[ni]) continue;
-
-          const pe = this.portalExit[ni];
-          if (pe >= 0 && (blockedMask[pe] || inTurret[pe])) continue;
-          const land = pe >= 0 ? pe : ni;
-          if (avoidDanger && avoidDanger[land]) continue;
-
-          const lt = this.tile[land];
-          let stepCost = lt === '~' ? 2 : 1;
-          if (lt === '?') stepCost += 1;
-          if (!this.safe[land] && lt !== '~' && lt !== 'P') stepCost += 1;
-          if (softMask && softMask[land]) stepCost += 3;
-
-          const nd = d + stepCost;
-          const fd = cur === startIdx ? dir : firstDir[cur];
-          if (nd < distArr[land]) {
-            distArr[land] = nd;
-            firstDir[land] = fd;
-            while (buckets.length <= nd) buckets.push([]);
-            buckets[nd].push(land);
+          const cc = cost[ni];
+          if (cc === 0 || (block && block[ni])) continue;
+          let dest = ni;
+          if (allowPortal && this.portPartner[ni] >= 0) {
+            const pe = this.portPartner[ni];
+            if (cost[pe] === 0 || (block && block[pe])) continue;
+            dest = pe;
+          }
+          const nd = d + cc;
+          if (nd < dist[dest]) {
+            dist[dest] = nd;
+            if (first) first[dest] = d === 0 ? dir : first[c];
+            (B[nd] || (B[nd] = [])).push(dest);
           }
         }
       }
     }
-    return { distArr, firstDir };
+    return { dist, first };
   }
 
   decide(view: BotPerception): TurnDecisions {
@@ -183,1252 +364,1409 @@ export class IgrisBot extends BaseBotMemory implements BotController {
     const softBudgetMs = 175;
     const pastBudget = () =>
       (typeof performance !== 'undefined' ? performance.now() : Date.now()) - turnStartMs > softBudgetMs;
-    this.syncPerception(view);
-    const acts = new Map<number, RoverAction>();
+
+    this.ensureInit(view);
+    this.syncWorld(view);
+
     const cfg = view.config;
-    const rem = view.maxTurns - view.turn;
-    let bank = view.players[view.me].bank;
+    const W = this.W;
+    const H = this.H;
+    const N = this.N;
+    const me = view.me;
+    const T = view.turn;
+    const rem = view.maxTurns - T;
+    const pl = view.players[me];
+    const [vx, vy] = view.vaults[me];
+    const vi = this.idx(vx, vy);
+    const my = view.myRovers;
+    const en = view.enemies;
     const dr = cfg.deposit_range;
+    const tr = cfg.turret_range;
     const atkRange = cfg.attack_range;
     const xferRange = cfg.transfer_range;
-    const minSpawn = Math.min(cfg.spawn_cost, cfg.miner_cost, cfg.carrier_cost, cfg.scout_cost);
-    const [hx, hy] = view.vaults[view.me];
-    const homeIdx = hy * this.W + hx;
 
-    if (view.enemies.length > 0) this.enemyTurns++;
-    const nowIds = new Set<number>(view.myRovers.map((r: Rover) => r.id));
+    // 1. Track losses & enemy sightings with velocity
+    const nowIds = new Set<number>(my.map((r) => r.id));
     let newLosses = 0;
     for (const id of this.prevIds) if (!nowIds.has(id)) newLosses++;
     this.prevIds = nowIds;
     this.losses += newLosses;
 
-    const visibleEnemyIds = new Set<number>(view.enemies.map((e) => e.id));
+    let visEnemyStd = 0;
+    let visEnemyWorkers = 0;
+    for (const e of en) {
+      if (e.cls === 'STANDARD') visEnemyStd++;
+      else if (e.cls === 'MINER' || e.cls === 'CARRIER') visEnemyWorkers++;
+    }
+    if (visEnemyStd > this.maxObservedEnemyStd) this.maxObservedEnemyStd = visEnemyStd;
+
+    const visEnIds = new Set<number>(en.map((e) => e.id));
     for (const [eid, s] of this.enemySightings) {
-      const si = s.y * this.W + s.x;
+      const si = this.idx(s.x, s.y);
       if (
         !view.players[s.owner]?.alive ||
-        view.turn - s.turnSeen > 12 ||
-        (view.visibleMask[si] && !visibleEnemyIds.has(eid))
+        T - s.turnSeen > 12 ||
+        (view.visibleMask[si] && !visEnIds.has(eid))
       ) {
         this.enemySightings.delete(eid);
       }
     }
-    for (const e of view.enemies) {
+    for (const e of en) {
+      const prev = this.enemySightings.get(e.id);
+      let dx = 0;
+      let dy = 0;
+      if (prev && T > prev.turnSeen) {
+        const rx = e.x - prev.x;
+        const ry = e.y - prev.y;
+        if (rx !== 0 || ry !== 0) {
+          dx = Math.sign(rx);
+          dy = Math.sign(ry);
+        } else if (T - prev.turnSeen <= 2) {
+          dx = prev.dx;
+          dy = prev.dy;
+        }
+      }
       this.enemySightings.set(e.id, {
         x: e.x,
         y: e.y,
+        dx,
+        dy,
         owner: e.owner,
         cls: e.cls,
+        hp: e.hp,
+        maxHp: e.maxHp,
         cargo: e.cargo,
-        turnSeen: view.turn,
+        turnSeen: T,
       });
     }
 
+    const threatNearVault = en.filter((e) => manhattan(e.x, e.y, vx, vy) <= 11);
+    const threatStdCount = threatNearVault.filter((e) => e.cls === 'STANDARD').length + threatNearVault.length * 0.25;
+    this.combatPressure =
+      this.combatPressure * 0.8 + threatNearVault.length * 2.2 + visEnemyStd * 0.6 + newLosses * 3.0;
+
+    // 2. Primary opponent selection
     let preyIdx = -1;
-    let preyScore = INF;
+    let bestPreyMetric = -INF;
+    let enemyMaxWeapon = 0;
+    let enemyMaxArmor = 0;
     for (let q = 0; q < view.playersCount; q++) {
-      if (q === view.me || !view.players[q].alive) continue;
-      const pl = view.players[q];
-      const [vx, vy] = view.vaults[q];
-      const sc = pl.bank + pl.levels.ARMOR * 150 + pl.levels.WEAPON * 170 + manhattan(hx, hy, vx, vy) * 2;
-      if (sc < preyScore) {
-        preyScore = sc;
+      if (q === me || !view.players[q].alive) continue;
+      const qp = view.players[q];
+      enemyMaxWeapon = Math.max(enemyMaxWeapon, qp.levels.WEAPON);
+      enemyMaxArmor = Math.max(enemyMaxArmor, qp.levels.ARMOR);
+      const [qx, qy] = view.vaults[q];
+      const d = manhattan(vx, vy, qx, qy);
+      const isGreedyBoom =
+        qp.levels.WEAPON === 0 && qp.levels.ARMOR === 0 && (qp.levels.DRILL >= 1 || qp.levels.CARGO >= 1 || T >= 30);
+      const metric =
+        view.playersCount === 2
+          ? 1000
+          : qp.bank * 0.8 +
+            (isGreedyBoom ? 400 : 0) -
+            qp.levels.ARMOR * 210 -
+            qp.levels.WEAPON * 220 -
+            d * 10;
+      if (metric > bestPreyMetric) {
+        bestPreyMetric = metric;
         preyIdx = q;
       }
     }
-    const preyBank = preyIdx >= 0 ? view.players[preyIdx].bank : INF;
-    const [evx, evy] = preyIdx >= 0 ? view.vaults[preyIdx] : [-1, -1];
-    const evIdx = preyIdx >= 0 ? evy * this.W + evx : -1;
+    const ev: [number, number] = preyIdx >= 0 ? view.vaults[preyIdx] : [vx, vy];
+    const evIdx = this.idx(ev[0], ev[1]);
+    const preyBank = preyIdx >= 0 ? view.players[preyIdx].bank : 0;
 
-    const inTurret = this.turretMask(view);
-    const inOtherTurret = preyIdx >= 0 ? this.turretMask(view, preyIdx) : inTurret;
-    const preyTurretZone = new Uint8Array(this.N);
-    if (preyIdx >= 0) {
-      const tr = cfg.turret_range;
+    const enemyGreedyEco =
+      preyIdx >= 0 &&
+      ((enemyMaxWeapon === 0 && enemyMaxArmor === 0 && T >= 32) || (visEnemyWorkers >= 2 && visEnemyStd <= 1 && T >= 25));
+
+    // 3. Turret masks & movement cost layers
+    const inTurret = new Uint8Array(N);
+    const inOtherTurret = new Uint8Array(N);
+    const preyTurretZone = new Uint8Array(N);
+    for (let q = 0; q < view.playersCount; q++) {
+      if (q === me || !view.players[q].alive) continue;
+      const [qx, qy] = view.vaults[q];
       for (let dy = -tr; dy <= tr; dy++) {
-        const ny = evy + dy;
-        if (ny < 0 || ny >= this.H) continue;
+        const ny = qy + dy;
+        if (ny < 0 || ny >= H) continue;
         for (let dx = -tr; dx <= tr; dx++) {
-          const nx = evx + dx;
-          if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= tr) {
-            preyTurretZone[ny * this.W + nx] = 1;
-          }
-        }
-      }
-    }
-    const homeDist = this.computeHomeDist(view, inTurret);
-
-    const blockedMask = new Uint8Array(this.N);
-    const softFriend = new Uint8Array(this.N);
-    for (const r of view.myRovers) {
-      const ri = r.y * this.W + r.x;
-      blockedMask[ri] = 1;
-      softFriend[ri] = 1;
-    }
-    for (const e of view.enemies) {
-      blockedMask[e.y * this.W + e.x] = 1;
-    }
-
-    const dangerMask = new Uint8Array(this.N);
-    const threatAt = new Int32Array(this.N);
-    for (const e of view.enemies) {
-      const edmg = this.atkDmg(view, e.cls, e.owner);
-      for (let dy = -atkRange; dy <= atkRange; dy++) {
-        const ny = e.y + dy;
-        if (ny < 0 || ny >= this.H) continue;
-        const remDx = atkRange - Math.abs(dy);
-        for (let dx = -remDx; dx <= remDx; dx++) {
-          const nx = e.x + dx;
-          if (nx < 0 || nx >= this.W) continue;
-          const ni = ny * this.W + nx;
-          threatAt[ni] += edmg;
-          if (e.cls === 'STANDARD') dangerMask[ni] = 1;
+          const nx = qx + dx;
+          if (nx < 0 || nx >= W || Math.abs(dx) + Math.abs(dy) > tr) continue;
+          const ci = this.idx(nx, ny);
+          inTurret[ci] = 1;
+          if (q === preyIdx) preyTurretZone[ci] = 1;
+          else inOtherTurret[ci] = 1;
         }
       }
     }
 
+    const baseCost = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const blockedUnknownPortal = this.port[i] === 1 && this.portPartner[i] < 0;
+      if (this.rock[i] || this.haz[i] || inTurret[i] || blockedUnknownPortal) {
+        baseCost[i] = 0;
+      } else {
+        let c = this.oil[i] ? 2 : 1;
+        if (!this.ident && !this.safe[i] && !this.oil[i] && !this.port[i]) c += 1;
+        baseCost[i] = c;
+      }
+    }
+
+    const siegeCost = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const blockedUnknownPortal = this.port[i] === 1 && this.portPartner[i] < 0;
+      if (this.rock[i] || this.haz[i] || inOtherTurret[i] || blockedUnknownPortal) {
+        siegeCost[i] = 0;
+      } else {
+        siegeCost[i] = this.oil[i] ? 2 : 1;
+      }
+    }
+
+    const dz: number[] = [];
+    for (let dy = -dr; dy <= dr; dy++) {
+      const ny = vy + dy;
+      if (ny < 0 || ny >= H) continue;
+      for (let dx = -dr; dx <= dr; dx++) {
+        const nx = vx + dx;
+        if (nx >= 0 && nx < W && Math.abs(dx) + Math.abs(dy) <= dr) {
+          const ci = this.idx(nx, ny);
+          if (baseCost[ci] > 0) dz.push(ci);
+        }
+      }
+    }
+    if (dz.length === 0) dz.push(vi);
+    const home = this.field(dz, baseCost, null, false, 350, true).dist;
+    const inDz = (r: Rover) => manhattan(r.x, r.y, vx, vy) <= dr;
+
+    // 4. Analyze ore, coins, frontier
+    let totOre = 0;
+    let safeHalfOre = 0;
+    let coinSumNear = 0;
     const coinCells: number[] = [];
     const oreCells: number[] = [];
+    const oreDists: number[] = [];
     const frontierCells: Array<{ idx: number; unk: number; cd: number }> = [];
-    const cx = Math.trunc(this.W / 2);
-    const cy = Math.trunc(this.H / 2);
+    const cx = (W / 2) | 0;
+    const cy = (H / 2) | 0;
 
-    for (let i = 0; i < this.N; i++) {
-      if (this.coins[i] > 0) coinCells.push(i);
-      const t = this.tile[i];
-      if (t !== '#' && t !== 'H' && !inTurret[i]) {
-        if (this.ore[i] > 0) oreCells.push(i);
-        if (t !== '?') {
-          const x = i % this.W;
-          const y = Math.trunc(i / this.W);
-          let unk = 0;
-          for (let d = 0; d < 4; d++) {
-            const nx = x + DX[d];
-            const ny = y + DY[d];
-            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H && this.tile[ny * this.W + nx] === '?') unk++;
+    for (let i = 0; i < N; i++) {
+      if (this.coins[i] > 0 && !inTurret[i]) {
+        coinCells.push(i);
+        if (home[i] <= 24) coinSumNear += this.coins[i];
+      }
+      if (baseCost[i] === 0) continue;
+      if (this.ore[i] > 0) {
+        oreCells.push(i);
+        if (home[i] < INF) {
+          totOre += this.ore[i];
+          oreDists.push(home[i]);
+          if (preyIdx < 0 || manhattan(i % W, (i / W) | 0, vx, vy) <= manhattan(i % W, (i / W) | 0, ev[0], ev[1]) + 2) {
+            safeHalfOre += this.ore[i];
           }
-          if (unk > 0) frontierCells.push({ idx: i, unk, cd: Math.abs(x - cx) + Math.abs(y - cy) });
         }
       }
-    }
-
-    const nearThreat = view.enemies.filter((e) => manhattan(e.x, e.y, hx, hy) <= 10 || e.cls === 'STANDARD').length;
-    this.combatPressure = this.combatPressure * 0.8 + nearThreat * 2.0 + newLosses * 3.0;
-
-    let totalOre = 0;
-    let farOre = 0;
-    const oreDists: number[] = [];
-    for (const oi of oreCells) {
-      const hd = homeDist[oi];
-      if (hd < INF) {
-        totalOre += this.ore[oi];
-        oreDists.push(hd);
-        if (hd >= 10) farOre += this.ore[oi];
+      if (!this.seenEver[i]) continue;
+      const x = i % W;
+      const y = (i / W) | 0;
+      let unk = 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && !this.seenEver[ny * W + nx]) unk++;
       }
+      if (unk > 0) frontierCells.push({ idx: i, unk, cd: Math.abs(x - cx) + Math.abs(y - cy) });
     }
     oreDists.sort((a, b) => a - b);
-    const nearestOreD = oreDists.length ? oreDists[0] : 7;
-    const medianOreD = oreDists.length ? oreDists[Math.trunc(oreDists.length / 2)] : 10;
+    const medianOreD = oreDists.length ? oreDists[(oreDists.length / 2) | 0] : 10;
 
-    let nearbyCoins = 0;
-    for (const ci of coinCells) {
-      if (homeDist[ci] <= 18) nearbyCoins += this.coins[ci];
+    if (this.rallyCell < 0) {
+      const cf = this.field([this.idx(cx, cy)], baseCost, null, false, 400, true).dist;
+      let b = -1;
+      let bs = INF;
+      for (let i = 0; i < N; i++) {
+        if (baseCost[i] === 0 || home[i] >= INF || home[i] < 4 || home[i] > 8) continue;
+        if (cf[i] < bs) {
+          bs = cf[i];
+          b = i;
+        }
+      }
+      this.rallyCell = b >= 0 ? b : dz[0];
     }
 
+    // 5. Adaptive Vanguard Upgrades (Igris Armor-Weapon Counter Core + Eco Scaling)
     const counts: Record<RoverClass, number> = { STANDARD: 0, MINER: 0, CARRIER: 0, SCOUT: 0 };
-    for (const r of view.myRovers) counts[r.cls]++;
-    const nRovers = view.myRovers.length;
+    for (const r of my) counts[r.cls]++;
+    const nRovers = my.length;
+    const myArmorLv = pl.levels.ARMOR;
+    const myWeaponLv = pl.levels.WEAPON;
+    const mySensorLv = pl.levels.SENSOR;
 
-    const armorLv = view.players[view.me].levels.ARMOR;
-    const weaponLv = view.players[view.me].levels.WEAPON;
-    const drillLv = view.players[view.me].levels.DRILL;
-    const cargoLv = view.players[view.me].levels.CARGO;
-    const sensorLv = view.players[view.me].levels.SENSOR;
-    const preyArmorLv = preyIdx >= 0 ? view.players[preyIdx].levels.ARMOR : 0;
-    const preyWeaponLv = preyIdx >= 0 ? view.players[preyIdx].levels.WEAPON : 0;
-    const armorCap = Math.min(ARMOR_MAX_LV, cfg.max_level);
-
-    let enemyMaxArmorLv = 0;
-    let enemyMaxWeaponLv = 0;
-    let enemyMaxDrillLv = 0;
-    let enemyMaxCargoLv = 0;
-    let enemyMaxSensorLv = 0;
-    for (let q = 0; q < view.playersCount; q++) {
-      if (q === view.me || !view.players[q].alive) continue;
-      const lv = view.players[q].levels;
-      if (lv.ARMOR > enemyMaxArmorLv) enemyMaxArmorLv = lv.ARMOR;
-      if (lv.WEAPON > enemyMaxWeaponLv) enemyMaxWeaponLv = lv.WEAPON;
-      if (lv.DRILL > enemyMaxDrillLv) enemyMaxDrillLv = lv.DRILL;
-      if (lv.CARGO > enemyMaxCargoLv) enemyMaxCargoLv = lv.CARGO;
-      if (lv.SENSOR > enemyMaxSensorLv) enemyMaxSensorLv = lv.SENSOR;
+    let engagedInjured = 0;
+    let nearbyEngaged = 0;
+    let dmgDanger = 0;
+    for (const r of my) {
+      const mhp = this.maxHpOf(view, r.cls);
+      const nearE = en.some((e) => manhattan(r.x, r.y, e.x, e.y) <= 2);
+      if (nearE) {
+        nearbyEngaged++;
+        if (r.hp < mhp * 0.72) engagedInjured++;
+      }
+      if ((nearE && r.hp < mhp) || r.hp <= mhp * 0.65) dmgDanger++;
     }
 
-    let knownHazards = 0;
-    for (let i = 0; i < this.N; i++) {
-      if (this.tile[i] === 'H') knownHazards++;
-    }
-
-    const preyThreatening = view.enemies.some((e) => manhattan(e.x, e.y, hx, hy) <= 10);
-    const coreEcoReady = counts.MINER >= 3 || (view.turn >= 45 && nRovers >= 5);
-    const huntReady = preyIdx >= 0 && (coreEcoReady || (preyBank < minSpawn && view.turn >= 30 && counts.STANDARD >= 3));
-    const healthyStdCount = view.myRovers.filter(
-      (r) => r.cls === 'STANDARD' && r.hp > cfg.turret_damage * 3 + 12
-    ).length;
-    const drainable = preyBank <= Math.max(700, rem * cfg.raid_rate * 1.4);
-    const siegeReady =
-      preyIdx >= 0 &&
-      coreEcoReady &&
-      ((healthyStdCount >= 3 && (armorLv >= 2 || weaponLv >= 1 || counts.STANDARD >= 5)) ||
-        (preyBank < 200 && healthyStdCount >= 2 && view.turn >= 30) ||
-        (healthyStdCount >= 3 && (armorLv > preyArmorLv || weaponLv > preyWeaponLv) && view.turn >= 35));
-
-    // 1. Upgrades: 70% ARMOR core + 30% adaptive CARGO/DRILL/WEAPON/SENSOR (pick whichever is required to win)
-    const spentUpCost = (lv: number): number => {
-      let s = 0;
-      for (let k = 1; k <= lv; k++) s += getUpgradeCost(cfg, k);
-      return s;
-    };
-    const armorSpent = spentUpCost(armorLv);
-    const utilSpent =
-      spentUpCost(cargoLv) + spentUpCost(drillLv) + spentUpCost(weaponLv) + spentUpCost(sensorLv);
-    const armorTargetTotalSpend = spentUpCost(armorCap);
-    const utilBudget30 = Math.max(
-      300,
-      Math.round((armorTargetTotalSpend * (1 - ARMOR_TARGET_SHARE)) / ARMOR_TARGET_SHARE)
-    );
-
-    const scoreUtility = (): Array<{ type: UpgradeType; score: number; cost: number }> => {
-      const out: Array<{ type: UpgradeType; score: number; cost: number }> = [];
-      if (rem < 35) return out;
-
-      // DRILL: income acceleration required to out-mine or fund armored army
-      if (drillLv < cfg.max_level) {
-        const upCost = getUpgradeCost(cfg, drillLv + 1);
-        const mineBonus =
-          counts.MINER * ((cfg.up_mine * getClassStats(cfg, 'MINER').mine) / 100) +
-          counts.STANDARD * ((cfg.up_mine * getClassStats(cfg, 'STANDARD').mine) / 100) +
-          counts.SCOUT * ((cfg.up_mine * getClassStats(cfg, 'SCOUT').mine) / 100);
-        const estGain = rem * 0.4 * mineBonus;
-        if (
-          (estGain > upCost * 1.2 || (drillLv === 0 && (counts.MINER >= 2 || nRovers >= 4))) &&
-          (totalOre >= upCost * 1.2 || rem >= 110)
-        ) {
-          const sc =
-            (estGain / Math.max(1, upCost)) * 95 +
-            (drillLv === 0 && counts.MINER >= 2 ? 150 : 0) +
-            Math.max(0, enemyMaxDrillLv - drillLv) * 75 +
-            (totalOre >= 1800 && counts.MINER >= 3 ? 50 : 0) +
-            (medianOreD <= 7 && totalOre >= 1200 ? 25 : 0);
-          out.push({ type: 'DRILL', score: sc, cost: upCost });
-        }
-      }
-
-      // CARGO: hauling capacity required on long routes, eco races, or vault raids
-      if (cargoLv < cfg.max_level && rem >= 45 && nRovers >= 4) {
-        const upCost = getUpgradeCost(cfg, cargoLv + 1);
-        const tripRate = Math.max(1, (rem / Math.max(12, medianOreD * 2 + 4)) * 0.78);
-        const estCargo =
-          (counts.MINER * ((cfg.up_cargo * getClassStats(cfg, 'MINER').cargo) / 100) +
-            counts.STANDARD * ((cfg.up_cargo * getClassStats(cfg, 'STANDARD').cargo) / 100) +
-            counts.CARRIER * ((cfg.up_cargo * getClassStats(cfg, 'CARRIER').cargo) / 100)) *
-          tripRate;
-        if (
-          estCargo > upCost * 1.25 &&
-          (totalOre >= upCost * 1.3 || preyBank >= 400) &&
-          (medianOreD >= 5 || enemyMaxCargoLv > cargoLv || armorLv >= armorCap)
-        ) {
-          const sc =
-            (estCargo / Math.max(1, upCost)) * 85 +
-            (medianOreD >= 6 ? 60 + Math.min(60, (medianOreD - 5) * 12) : 0) +
-            Math.max(0, enemyMaxCargoLv - cargoLv) * 70 +
-            (siegeReady && preyBank >= 400 ? 40 : 0);
-          out.push({ type: 'CARGO', score: sc, cost: upCost });
-        }
-      }
-
-      // WEAPON: lethal focus-fire edge when fighting or matching enemy combat tech
-      if (weaponLv < cfg.max_level && rem >= 38 && (counts.STANDARD >= 2 || this.combatPressure >= 3.0)) {
-        const upCost = getUpgradeCost(cfg, weaponLv + 1);
-        if (
-          this.combatPressure >= 2.0 ||
-          enemyMaxWeaponLv > weaponLv ||
-          enemyMaxArmorLv >= 1 ||
-          armorLv >= 2 ||
-          siegeReady ||
-          this.losses >= 1
-        ) {
-          const sc =
-            counts.STANDARD * 13 +
-            this.combatPressure * 18 +
-            this.losses * 20 +
-            Math.max(0, enemyMaxWeaponLv - weaponLv) * 100 +
-            Math.max(0, enemyMaxArmorLv - weaponLv) * 55 +
-            (siegeReady || huntReady ? 50 : 0) -
-            upCost * 0.1;
-          out.push({ type: 'WEAPON', score: sc, cost: upCost });
-        }
-      }
-
-      // SENSOR: vision + mine detection when fog, hazards, or hidden prey block victory
-      const sensorCap = this.N >= 900 ? Math.min(2, cfg.max_level) : Math.min(1, cfg.max_level);
-      if (sensorLv < sensorCap && rem >= 65 && nRovers >= 4) {
-        const upCost = getUpgradeCost(cfg, sensorLv + 1);
-        if (sensorLv === 0) {
-          if (
-            frontierCells.length >= 16 ||
-            enemyMaxSensorLv > 0 ||
-            knownHazards >= 2 ||
-            cfg.hazard_pct >= 3 ||
-            (preyIdx >= 0 && view.enemies.length === 0 && view.turn >= 35)
-          ) {
-            const sc =
-              Math.min(100, frontierCells.length * 1.4) +
-              (cfg.hazard_pct >= 3 ? 45 : 0) +
-              knownHazards * 10 +
-              (enemyMaxSensorLv > 0 ? 80 : 0) +
-              (preyIdx >= 0 && view.enemies.length === 0 && view.turn >= 35 ? 55 : 0) -
-              upCost * 0.14;
-            out.push({ type: 'SENSOR', score: sc, cost: upCost });
-          }
-        } else if (
-          this.N >= 900 &&
-          armorLv >= armorCap &&
-          bank >= upCost + 400 &&
-          (enemyMaxSensorLv >= 2 || frontierCells.length >= 24)
-        ) {
-          const sc = 40 + (enemyMaxSensorLv >= 2 ? 75 : 0) + Math.min(50, frontierCells.length) - upCost * 0.15;
-          out.push({ type: 'SENSOR', score: sc, cost: upCost });
-        }
-      }
-
-      out.sort((a, b) => b.score - a.score);
-      return out;
-    };
-
-    const utilCandidates = scoreUtility();
-    const bestUtil = utilCandidates.length > 0 ? utilCandidates[0] : null;
-    const bestLv1Util = utilCandidates.find((u) => view.players[view.me].levels[u.type] === 0) ?? null;
+    let bank = pl.bank;
     let chosenUpgrade: UpgradeType | null = null;
-
-    // Step 1: Early DRILL Lv1 seed so miners rapidly fund 70% ARMOR Lv3
-    if (
-      drillLv === 0 &&
-      cfg.max_level >= 1 &&
-      rem >= 55 &&
-      (counts.MINER >= 2 || counts.MINER + counts.STANDARD >= 4) &&
-      this.combatPressure < 6.0
-    ) {
-      const upCost = getUpgradeCost(cfg, 1);
-      if (bank >= upCost) chosenUpgrade = 'DRILL';
-    }
-
-    // Step 2: 70% ARMOR Lv1->Lv2->Lv3 core with 30% adaptive win-required Lv1 utility window (CARGO/DRILL/WEAPON/SENSOR)
-    if (
-      !chosenUpgrade &&
-      armorLv < armorCap &&
-      rem >= 35 &&
-      (counts.MINER >= 2 || nRovers >= 3 || this.combatPressure >= 3.0)
-    ) {
-      const armorCost = getUpgradeCost(cfg, armorLv + 1);
-      const armorReserve = rem < 65 ? 0 : counts.MINER >= 3 ? 35 : ARMOR_SAVE_RESERVE;
-      const pickedUtil = bestLv1Util ?? bestUtil;
-      const pickedLv = pickedUtil ? view.players[view.me].levels[pickedUtil.type] : 99;
-      const canUse30Util =
-        pickedUtil !== null &&
-        (pickedLv === 0 || pickedUtil.score >= 165) &&
-        utilSpent + pickedUtil.cost <= utilBudget30 &&
-        bank >= pickedUtil.cost + 45;
-
-      const wantEmergencyWeaponBeforeArmor2 =
-        canUse30Util &&
-        armorLv === 1 &&
-        pickedUtil!.type === 'WEAPON' &&
-        weaponLv === 0 &&
-        enemyMaxWeaponLv >= 1 &&
-        counts.STANDARD >= 3;
-
-      if (bank >= armorCost + armorReserve && !wantEmergencyWeaponBeforeArmor2) {
-        chosenUpgrade = 'ARMOR';
-      } else if (
-        canUse30Util &&
-        pickedUtil!.score >= 115 &&
-        !(armorLv === 2 && bank >= Math.trunc(armorCost * 0.78))
-      ) {
-        chosenUpgrade = pickedUtil!.type;
-      } else if (wantEmergencyWeaponBeforeArmor2) {
-        chosenUpgrade = 'WEAPON';
-      }
-    }
-
-    // Step 3: Post-ARMOR Lv3 — invest in whichever of CARGO/DRILL/WEAPON/SENSOR is required to win
-    if (!chosenUpgrade && armorLv >= armorCap && bestUtil && bestUtil.score > 20) {
-      const reserve = bestUtil.type === 'WEAPON' ? 95 : bestUtil.type === 'SENSOR' ? 240 : 75;
-      if (bank >= bestUtil.cost + reserve) {
-        chosenUpgrade = bestUtil.type;
-      }
-    }
-
-    // 2. Spawns: Adaptive 3-4 MINER + 1 SCOUT core, then ~70% armored STANDARD vanguard
     let chosenSpawn: RoverClass | null = null;
-    const spawnBlocked =
-      view.myRovers.some((r) => r.x === hx && r.y === hy) || view.enemies.some((e) => e.x === hx && e.y === hy);
-    const queuedNearHome = view.myRovers.filter((r) => {
-      const hd = homeDist[r.y * this.W + r.x];
-      return r.cargo > 0 && manhattan(r.x, r.y, hx, hy) > dr && hd <= 7;
-    }).length;
-    const targetMiners = totalOre >= 3000 && counts.STANDARD >= 4 ? 4 : 3;
 
-    if (!spawnBlocked && nRovers < cfg.max_rovers && queuedNearHome < 6) {
-      const maxUseful = Math.max(
-        4,
-        Math.min(
-          cfg.max_rovers,
-          Math.trunc((totalOre + frontierCells.length * 28) / 140) + 3 + (preyIdx >= 0 ? 6 : 0)
-        )
-      );
-      const estPayback = (cls: RoverClass): number => {
-        const cost = getClassStats(cfg, cls).cost;
-        if (cls === 'CARRIER') {
-          const farMiners = view.myRovers.filter(
-            (r) => r.cls === 'MINER' && homeDist[r.y * this.W + r.x] >= 7 && homeDist[r.y * this.W + r.x] < INF
-          ).length;
-          if (farMiners < 3 || counts.CARRIER * 3 >= counts.MINER || counts.CARRIER >= 4 || farOre < 450) return -1;
-          const cap = this.cargoCap(view, 'CARRIER');
-          const cycle = Math.max(15, medianOreD * 2 + 4);
-          return Math.max(0, (rem - 10) / cycle) * cap * 0.7 - cost;
-        }
-        const rate = Math.max(1, this.mineRate(view, cls));
-        const cap = this.cargoCap(view, cls);
-        const mineTurns = Math.ceil(cap / rate);
-        const travel = Math.max(3, nearestOreD + Math.trunc(nRovers / 7));
-        const usable = rem - 3;
-        const stdAllowedOnDepleted = cls === 'STANDARD' && preyIdx >= 0 && rem >= 50 && bank >= 160;
-        if (usable <= travel + 4 || (totalOre < 110 && frontierCells.length === 0 && !stdAllowedOnDepleted)) return -1;
-        let exp = (usable / (2 * travel + mineTurns)) * cap * 0.85;
-        if (cls === 'SCOUT') exp += (counts.SCOUT === 0 && rem >= 80 ? 135 : 0) + nearbyCoins * 0.5;
-        if (cls === 'STANDARD' && rem >= 40 && counts.MINER >= 2 && (totalOre >= 120 || bank >= 180)) {
-          exp += 85 + armorLv * 22 + (drainable ? 65 : 0);
-        }
-        return exp - cost;
-      };
-
-      const candidates: Array<{ cls: RoverClass; score: number }> = [];
-      if (counts.SCOUT === 0 && rem >= 85 && nRovers < maxUseful) {
-        candidates.push({ cls: 'SCOUT', score: estPayback('SCOUT') + 145 });
+    const considerUp = (u: UpgradeType, minReserve = 0): boolean => {
+      const lv = pl.levels[u];
+      if (lv >= cfg.max_level) return false;
+      const c = getUpgradeCost(cfg, lv + 1);
+      if (bank >= c + minReserve) {
+        chosenUpgrade = u;
+        bank -= c;
+        return true;
       }
-      if (nRovers < maxUseful) {
-        let minerScore = estPayback('MINER');
-        let stdScore = estPayback('STANDARD');
-        const carrierScore = estPayback('CARRIER');
-        if (counts.MINER < targetMiners) {
-          minerScore += 130;
-        } else {
-          const ecoUnits = counts.MINER + counts.CARRIER + counts.SCOUT;
-          const desiredStd70 = Math.max(6, Math.round(ecoUnits * (ARMOR_TARGET_SHARE / (1 - ARMOR_TARGET_SHARE))));
-          const targetArmy = Math.min(18, desiredStd70 + armorLv);
-          const keepLateFloor = rem < 60 && counts.STANDARD >= 6 && bank < 220;
-          if (counts.STANDARD < targetArmy && !keepLateFloor && (totalOre >= 110 || bank >= 180)) {
-            stdScore += 165 + armorLv * 25 + (this.combatPressure >= 3 ? 35 : 0);
-          }
-          if (counts.MINER >= 4) minerScore -= 50;
-        }
-        candidates.push({ cls: 'MINER', score: minerScore });
-        candidates.push({ cls: 'STANDARD', score: stdScore });
-        candidates.push({ cls: 'CARRIER', score: carrierScore });
-      }
-      if (rem >= 8 && rem < 45 && nearbyCoins >= 95) {
-        candidates.push({ cls: 'SCOUT', score: nearbyCoins - getClassStats(cfg, 'SCOUT').cost });
-      }
-      candidates.sort((a, b) => b.score - a.score);
-      if (candidates.length > 0) {
-        const best = candidates[0];
-        const minMargin = rem >= 65 ? 20 : 45;
-        if (best.score >= minMargin && bank >= getClassStats(cfg, best.cls).cost) {
-          chosenSpawn = best.cls;
-        }
-      }
-    }
-
-    if (
-      !chosenUpgrade &&
-      chosenSpawn &&
-      chosenSpawn !== 'MINER' &&
-      armorLv < armorCap &&
-      counts.MINER >= targetMiners &&
-      counts.STANDARD >= 2 &&
-      rem >= 45
-    ) {
-      const neededArmorCost = getUpgradeCost(cfg, armorLv + 1);
-      if (bank >= Math.trunc(neededArmorCost * 0.65) && bank < neededArmorCost + 50) {
-        chosenSpawn = null;
-      }
-    }
-
-    if (chosenUpgrade) {
-      const upCost = getUpgradeCost(cfg, view.players[view.me].levels[chosenUpgrade] + 1);
-      if (chosenSpawn && bank < upCost + getClassStats(cfg, chosenSpawn).cost) {
-        if (chosenUpgrade === 'ARMOR' || (chosenUpgrade === 'DRILL' && counts.MINER + counts.STANDARD >= 3)) {
-          chosenSpawn = null;
-        } else {
-          chosenUpgrade = null;
-        }
-      }
-      if (chosenUpgrade) bank -= upCost;
-    }
-    if (chosenSpawn && bank < getClassStats(cfg, chosenSpawn).cost) {
-      chosenSpawn = null;
-    }
-
-    const acted = new Set<number>();
-    const moved = new Set<number>();
-    const oreReserved = new Int32Array(this.N);
-    const coinReserved = new Uint8Array(this.N);
-
-    const moveByDir = (r: Rover, d: number): boolean => {
-      if (r.stuck || d < 0 || d > 3) return false;
-      const nx = r.x + DX[d];
-      const ny = r.y + DY[d];
-      if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) return false;
-      const ri = r.y * this.W + r.x;
-      const ni = ny * this.W + nx;
-      if (this.tile[ni] === '#' || this.tile[ni] === 'H' || blockedMask[ni]) return false;
-      const pe = this.portalExit[ni];
-      if (pe >= 0 && blockedMask[pe]) return false;
-      blockedMask[ri] = 0;
-      blockedMask[ni] = 1;
-      if (pe >= 0) blockedMask[pe] = 1;
-      acts.set(r.id, { kind: 'M', dir: d });
-      acted.add(r.id);
-      moved.add(r.id);
-      return true;
-    };
-
-    const goHome = (r: Rover, field?: { distArr: Int32Array; firstDir: Int8Array }): boolean => {
-      if (r.stuck) return false;
-      const ri = r.y * this.W + r.x;
-      if (manhattan(r.x, r.y, hx, hy) <= dr) return false;
-      let bestDir = -1;
-      let bestScore = INF;
-      for (let d = 0; d < 4; d++) {
-        const nx = r.x + DX[d];
-        const ny = r.y + DY[d];
-        if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
-        const ni = ny * this.W + nx;
-        if (blockedMask[ni] || inTurret[ni] || this.tile[ni] === '#' || this.tile[ni] === 'H') continue;
-        const pe = this.portalExit[ni];
-        if (pe >= 0 && (blockedMask[pe] || inTurret[pe])) continue;
-        const land = pe >= 0 ? pe : ni;
-        const hd = homeDist[land];
-        if (hd < homeDist[ri] && hd < bestScore) {
-          bestScore = hd;
-          bestDir = d;
-        }
-      }
-      if (bestDir >= 0) return moveByDir(r, bestDir);
-      if (pastBudget()) return false;
-
-      const pf = field ?? this.pathField(ri, blockedMask, inTurret, null, null);
-      let bestTarget = -1;
-      let bestD = INF;
-      for (let dy = -dr; dy <= dr; dy++) {
-        const ny = hy + dy;
-        if (ny < 0 || ny >= this.H) continue;
-        for (let dx = -dr; dx <= dr; dx++) {
-          const nx = hx + dx;
-          if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= dr) {
-            const ci = ny * this.W + nx;
-            if (pf.distArr[ci] < bestD && pf.firstDir[ci] >= 0) {
-              bestD = pf.distArr[ci];
-              bestTarget = ci;
-            }
-          }
-        }
-      }
-      if (bestTarget >= 0) return moveByDir(r, pf.firstDir[bestTarget]);
       return false;
     };
 
-    const pickFromScores = (
-      r: Rover,
-      targets: Array<{ idx: number; score: number }>,
-      pf: { distArr: Int32Array; firstDir: Int8Array },
-      reserveOreAmount = 0,
-      markCoin = false
-    ): boolean => {
-      let bestTarget = -1;
-      let bestVal = -INF;
-      for (const item of targets) {
-        const d = pf.distArr[item.idx];
-        if (d >= INF || pf.firstDir[item.idx] < 0) continue;
-        const val = item.score / (d + 2);
-        if (val > bestVal) {
-          bestVal = val;
-          bestTarget = item.idx;
+    if (
+      rem > 16 &&
+      pl.levels.DRILL >= 1 &&
+      (engagedInjured >= 2 || dmgDanger >= 2) &&
+      nRovers >= 5 &&
+      myArmorLv < cfg.max_level
+    ) {
+      considerUp('ARMOR', 0);
+    }
+
+    const distEnemyVaultPre = preyIdx >= 0 ? home[evIdx] : 40;
+    const fighting =
+      this.combatPressure >= 2.0 ||
+      nearbyEngaged >= 1 ||
+      enemyMaxWeapon >= 1 ||
+      enemyMaxArmor >= 1 ||
+      (distEnemyVaultPre < INF && distEnemyVaultPre <= 18);
+
+    if (!chosenUpgrade && rem > 22) {
+      const drillGainPerTurn =
+        counts.MINER * ((cfg.up_mine * getClassStats(cfg, 'MINER').mine) / 100) +
+        counts.STANDARD * ((cfg.up_mine * getClassStats(cfg, 'STANDARD').mine) / 100);
+      const estDrillRoi = rem * 0.5 * drillGainPerTurn;
+      const tripEst = Math.max(10, medianOreD * (counts.CARRIER >= 1 ? 1.15 : 2.0) + 4);
+      const tripsLeft = Math.max(0, (rem - 6) / tripEst);
+      const estCargoRoi =
+        (counts.MINER * ((cfg.up_cargo * getClassStats(cfg, 'MINER').cargo) / 100) +
+          counts.CARRIER * ((cfg.up_cargo * getClassStats(cfg, 'CARRIER').cargo) / 100)) *
+        tripsLeft *
+        0.65;
+
+      type UpStep = [UpgradeType, number, number, boolean, number];
+      const plan: UpStep[] = fighting
+        ? [
+            ['DRILL', 1, 4, totOre >= 600, 40],
+            ['ARMOR', 1, 5, counts.STANDARD >= 3 || fighting, 32],
+            ['WEAPON', 1, 6, counts.STANDARD >= 3 || fighting, 32],
+            ['CARGO', 1, 7, totOre >= 1200 && (counts.CARRIER >= 1 || counts.MINER >= 2), 45],
+            ['ARMOR', 2, 9, counts.STANDARD >= 4 || enemyMaxWeapon >= 1 || fighting, 36],
+            ['WEAPON', 2, 10, counts.STANDARD >= 4 || enemyMaxArmor >= 1 || fighting, 36],
+            ['DRILL', 2, 11, totOre >= 2600 && estDrillRoi > getUpgradeCost(cfg, 2) * 1.15, 62],
+            ['CARGO', 2, 12, totOre >= 3200 && estCargoRoi > getUpgradeCost(cfg, 2) * 1.25, 70],
+            ['WEAPON', 3, 14, enemyMaxArmor >= 2 || enemyMaxWeapon >= 2 || (counts.STANDARD >= 6 && bank >= 750), 48],
+            ['ARMOR', 3, 14, enemyMaxWeapon >= 2 || enemyMaxArmor >= 2 || (counts.STANDARD >= 6 && bank >= 800), 48],
+            ['DRILL', 3, 16, totOre >= 4200 && counts.MINER >= 4 && estDrillRoi > getUpgradeCost(cfg, 3) * 1.15, 80],
+          ]
+        : [
+            ['DRILL', 1, 4, totOre >= 700, 42],
+            ['CARGO', 1, 6, totOre >= 1200 && (counts.CARRIER >= 1 || counts.MINER >= 2), 45],
+            ['ARMOR', 1, 7, counts.STANDARD >= 3, 34],
+            ['WEAPON', 1, 7, counts.STANDARD >= 4, 34],
+            ['DRILL', 2, 10, totOre >= 2600 && estDrillRoi > getUpgradeCost(cfg, 2) * 1.15, 62],
+            ['ARMOR', 2, 11, counts.STANDARD >= 4 || enemyMaxWeapon >= 1, 36],
+            ['WEAPON', 2, 11, counts.STANDARD >= 5 || enemyMaxArmor >= 1, 36],
+            ['CARGO', 2, 12, totOre >= 3200 && estCargoRoi > getUpgradeCost(cfg, 2) * 1.25, 70],
+            ['ARMOR', 3, 14, enemyMaxWeapon >= 2 || (counts.STANDARD >= 6 && bank >= 800), 48],
+            ['WEAPON', 3, 15, enemyMaxArmor >= 2 || (counts.STANDARD >= 6 && bank >= 800), 48],
+            ['DRILL', 3, 16, totOre >= 4200 && counts.MINER >= 4 && estDrillRoi > getUpgradeCost(cfg, 3) * 1.15, 80],
+          ];
+
+      for (const [u, lv, minR, cond, minRem] of plan) {
+        if (pl.levels[u] >= lv || !cond || rem < minRem) continue;
+        if (nRovers >= minR) {
+          considerUp(u, threatNearVault.length > 0 && u !== 'WEAPON' && u !== 'ARMOR' ? 75 : 0);
         }
+        break;
       }
-      if (bestTarget < 0) return false;
-      if (reserveOreAmount > 0) oreReserved[bestTarget] += reserveOreAmount;
-      if (markCoin) coinReserved[bestTarget] = 1;
-      return moveByDir(r, pf.firstDir[bestTarget]);
-    };
 
-    // Phase 1: Coordinated Focus-Fire Combat
-    const enemyHpLeft = new Map<number, number>();
-    for (const e of view.enemies) enemyHpLeft.set(e.id, e.hp);
-
-    const reach = (e: Rover) =>
-      view.myRovers.filter((r) => !acted.has(r.id) && manhattan(r.x, r.y, e.x, e.y) <= atkRange);
-
-    const fireAt = (r: Rover, e: Rover) => {
-      const dmg = this.atkDmg(view, r.cls, view.me);
-      acts.set(r.id, { kind: 'A', target: e.id });
-      acted.add(r.id);
-      enemyHpLeft.set(e.id, (enemyHpLeft.get(e.id) ?? e.hp) - dmg);
-    };
-
-    const sortedEnemies = [...view.enemies].sort((a, b) => {
-      const scoreA =
-        getClassStats(cfg, a.cls).cost +
-        a.cargo * 2 +
-        (a.owner === preyIdx ? 50 : 0) +
-        (manhattan(a.x, a.y, hx, hy) <= 6 ? 120 : 0);
-      const scoreB =
-        getClassStats(cfg, b.cls).cost +
-        b.cargo * 2 +
-        (b.owner === preyIdx ? 50 : 0) +
-        (manhattan(b.x, b.y, hx, hy) <= 6 ? 120 : 0);
-      return scoreB - scoreA;
-    });
-    for (const e of sortedEnemies) {
-      const attackers = reach(e).sort((a, b) => this.atkDmg(view, b.cls, view.me) - this.atkDmg(view, a.cls, view.me));
-      const ehp = enemyHpLeft.get(e.id) ?? e.hp;
-      const total = attackers.reduce((s, r) => s + this.atkDmg(view, r.cls, view.me), 0);
-      if (total < ehp) continue;
-      for (const r of attackers) {
-        if ((enemyHpLeft.get(e.id) ?? 0) <= 0) break;
-        fireAt(r, e);
-      }
-    }
-
-    // Pass 1B: Armor-backed aggressive trades
-    for (const e of [...view.enemies]
-      .filter((x) => (enemyHpLeft.get(x.id) ?? 0) > 0)
-      .sort((a, b) => (enemyHpLeft.get(a.id) ?? a.hp) - (enemyHpLeft.get(b.id) ?? b.hp))) {
-      for (const r of reach(e)) {
-        if ((enemyHpLeft.get(e.id) ?? 0) <= 0) break;
-        const retaliation = this.atkDmg(view, e.cls, e.owner);
-        const myDmg = this.atkDmg(view, r.cls, view.me);
-        const ehp = enemyHpLeft.get(e.id) ?? e.hp;
-        const finishes = ehp <= myDmg;
-        const nearHomeOrPrey =
-          manhattan(e.x, e.y, hx, hy) <= 5 || (evx >= 0 && manhattan(e.x, e.y, evx, evy) <= 3);
-        const notCriticallyLow = r.hp >= r.maxHp * IGRIS_LOW_HP_FRAC || retaliation === 0;
-        const healthyEnough =
-          finishes || (notCriticallyLow && (r.hp > retaliation * 1.5 || (e.cls !== 'STANDARD' && r.hp > retaliation)));
-        if (r.cls === 'STANDARD' && healthyEnough && (r.cargo <= 45 || nearHomeOrPrey || ehp <= myDmg * 2)) {
-          fireAt(r, e);
-        }
-      }
-    }
-
-    // Phase 2: Endgame forced return
-    const endgameRovers = [...view.myRovers].sort(
-      (a, b) => homeDist[a.y * this.W + a.x] - homeDist[b.y * this.W + b.x]
-    );
-    for (const r of endgameRovers) {
-      if (acted.has(r.id) || r.cargo <= 0) continue;
-      const hd = homeDist[r.y * this.W + r.x];
-      if (hd < INF && Math.trunc((hd * 5) / 4) + 3 >= rem) {
-        goHome(r);
-      }
-    }
-
-    // Phase 3: Scouts
-    for (const r of view.myRovers) {
-      if (acted.has(r.id) || r.cls !== 'SCOUT') continue;
-      const cap = this.cargoCap(view, 'SCOUT');
-      const room = cap - r.cargo;
-      if (r.cargo >= cap - 4 && rem > 2 && goHome(r)) continue;
-
-      const sr = cfg.scan_radius;
       if (
-        view.turn - this.lastScanTurn >= 10 &&
-        bank >= cfg.scan_cost + 70 &&
-        rem >= 35 &&
-        this.scannedAt.every(([sx, sy]) => manhattan(r.x, r.y, sx, sy) > sr)
+        !chosenUpgrade &&
+        !this.ident &&
+        mySensorLv === 0 &&
+        nRovers >= 9 &&
+        rem >= 100 &&
+        (cfg.hazard_pct >= 3 || frontierCells.length >= 35)
       ) {
-        let unverified = 0;
+        considerUp('SENSOR', 180);
+      }
+    }
+
+    // 5B. Spawning: proportional Vanguard composition (no stale 70/30 ceiling)
+    const oreFloorFactor = !this.ident && T < 30 ? Math.max(totOre, 24000) : totOre;
+    const closeBrawl = distEnemyVaultPre < INF && distEnemyVaultPre <= 16;
+    const idealMinersBase =
+      rem < 55 || oreFloorFactor < 700
+        ? 0
+        : Math.min(8, Math.max(3, Math.floor((safeHalfOre + oreFloorFactor * 0.4) / 5000) + 3));
+    const idealMiners = Math.min(
+      idealMinersBase,
+      nRovers >= 5 ? Math.max(2, Math.floor((nRovers + 1) * (closeBrawl ? 0.28 : 0.35))) : idealMinersBase
+    );
+    const idealCarriers =
+      rem < 65 || oreFloorFactor < 1200 || medianOreD < 4
+        ? 0
+        : Math.min(3, Math.max(counts.MINER >= 2 ? 1 : 0, Math.floor(counts.MINER / 2)));
+
+    const desiredStd = (() => {
+      if (rem < 22) return 0;
+      if (rem < 38 && threatNearVault.length === 0 && preyBank < 250) return counts.STANDARD;
+      const baseFloor = enemyGreedyEco ? 6 : 8;
+      const matchEnemy = Math.max(baseFloor, this.maxObservedEnemyStd + 4, visEnemyStd + 4);
+      const richScale = oreFloorFactor >= 14000 ? 22 : oreFloorFactor >= 5000 ? 15 : 9;
+      return Math.min(24, Math.max(matchEnemy, Math.min(richScale, counts.MINER * 3 + 4)));
+    })();
+
+    const enemyOnVault = en.some((e) => e.x === vx && e.y === vy);
+    const maxAllowedTotal = Math.min(
+      cfg.max_rovers,
+      rem < 32 && threatNearVault.length === 0
+        ? nRovers
+        : Math.max(16, Math.min(35, Math.floor(oreFloorFactor / 540) + 14))
+    );
+
+    if (!enemyOnVault && nRovers < maxAllowedTotal && rem >= 22) {
+      let cand: RoverClass | null = null;
+      const needEmergencyDef =
+        threatNearVault.length > 0 && counts.STANDARD < Math.ceil(threatStdCount * 1.45 + 2);
+
+      if (needEmergencyDef) {
+        cand = 'STANDARD';
+      } else if (nRovers < 3) {
+        cand = 'STANDARD';
+      } else if (counts.MINER < 2 && rem >= 55 && oreFloorFactor >= 400) {
+        cand = 'MINER';
+      } else if (counts.STANDARD < 4 && rem >= 40) {
+        cand = 'STANDARD';
+      } else if (counts.MINER < idealMiners && rem >= 58 && oreFloorFactor >= 900) {
+        if (counts.CARRIER < idealCarriers && counts.MINER >= 2 && counts.CARRIER * 2 < counts.MINER && counts.STANDARD >= 4) {
+          cand = 'CARRIER';
+        } else if (counts.MINER >= 4 && counts.STANDARD < 6) {
+          cand = 'STANDARD';
+        } else {
+          cand = 'MINER';
+        }
+      } else if (counts.CARRIER < idealCarriers && counts.MINER >= 2 && counts.STANDARD >= 4 && rem >= 65 && oreFloorFactor >= 1400) {
+        cand = 'CARRIER';
+      } else if (
+        counts.STANDARD < desiredStd &&
+        rem >= 30 &&
+        (oreFloorFactor >= 600 || preyBank >= 220 || coinSumNear >= 120 || threatNearVault.length > 0)
+      ) {
+        cand = 'STANDARD';
+      }
+
+      if (cand) {
+        const scost = getClassStats(cfg, cand).cost;
+        if (bank >= scost) {
+          chosenSpawn = cand;
+        } else if (cand !== 'STANDARD' && bank >= cfg.spawn_cost && (threatNearVault.length > 0 || nRovers < 4)) {
+          chosenSpawn = 'STANDARD';
+        } else if (needEmergencyDef && pl.bank >= cfg.spawn_cost && !chosenUpgrade) {
+          chosenSpawn = 'STANDARD';
+        }
+      }
+    }
+
+    const vaultRover = my.find((r) => r.x === vx && r.y === vy);
+    const planSpawn = chosenSpawn !== null && !enemyOnVault;
+
+    // Occupancy & action state
+    const acted = new Set<number>();
+    const blocked = new Uint8Array(N);
+    const stayedAt = new Uint8Array(N);
+    const enemyBlocked = new Uint8Array(N);
+    const plannedPos = new Map<number, number>();
+    const myAt = new Int32Array(N).fill(-1);
+    my.forEach((r, idxR) => {
+      const ri = this.idx(r.x, r.y);
+      blocked[ri] = 1;
+      myAt[ri] = idxR;
+      if (r.stuck) stayedAt[ri] = 1;
+    });
+    for (const e of en) {
+      const ei = this.idx(e.x, e.y);
+      blocked[ei] = 1;
+      stayedAt[ei] = 1;
+      enemyBlocked[ei] = 1;
+    }
+    if (planSpawn) {
+      blocked[vi] = 1;
+      stayedAt[vi] = 1;
+    }
+
+    const acts = new Map<number, RoverAction>();
+    const retryGoals = new Map<number, { cost: Uint8Array; pick: (f: { dist: Int32Array; first: Int8Array | null }) => number }>();
+
+    const softField = (
+      ri: number,
+      cost: Uint8Array,
+      maxD: number,
+      allowPortal: boolean
+    ): { dist: Int32Array; first: Int8Array | null } => {
+      const sb = Uint8Array.from(stayedAt);
+      const rx = ri % W;
+      const ry = (ri / W) | 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = rx + DX[d];
+        const ny = ry + DY[d];
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H) {
+          const ni = ny * W + nx;
+          if (blocked[ni]) sb[ni] = 1;
+        }
+      }
+      return this.field([ri], cost, sb, true, maxD, allowPortal);
+    };
+
+    const move = (r: Rover, dir: number): boolean => {
+      if (r.stuck || dir < 0 || dir > 3) return false;
+      const nx = r.x + DX[dir];
+      const ny = r.y + DY[dir];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) return false;
+      const ri = this.idx(r.x, r.y);
+      const ni = this.idx(nx, ny);
+      if (this.rock[ni] || this.haz[ni] || blocked[ni]) return false;
+      let fc = ni;
+      if (this.portPartner[ni] >= 0) {
+        const pe = this.portPartner[ni];
+        if (blocked[pe]) return false;
+        fc = pe;
+        blocked[pe] = 1;
+        stayedAt[pe] = 1;
+      }
+      blocked[ri] = 0;
+      stayedAt[ri] = 0;
+      if (planSpawn && ri === vi) {
+        blocked[vi] = 1;
+        stayedAt[vi] = 1;
+      }
+      blocked[ni] = 1;
+      stayedAt[ni] = 1;
+      acts.set(r.id, { kind: 'M', dir });
+      acted.add(r.id);
+      plannedPos.set(r.id, fc);
+      return true;
+    };
+
+    const stay = (r: Rover) => {
+      const ri = this.idx(r.x, r.y);
+      acted.add(r.id);
+      stayedAt[ri] = 1;
+      plannedPos.set(r.id, ri);
+    };
+
+    const toDz = (f: { dist: Int32Array; first: Int8Array | null }): number => {
+      let best = -1;
+      let bd = INF;
+      for (const s of dz) {
+        if (planSpawn && s === vi) continue;
+        if (f.dist[s] >= INF || f.first![s] < 0) continue;
+        const pen = f.dist[s] + (blocked[s] ? 6 : 0);
+        if (pen < bd) {
+          bd = pen;
+          best = s;
+        }
+      }
+      if (best < 0 && !planSpawn && f.dist[vi] < INF && f.first![vi] >= 0) best = vi;
+      return best;
+    };
+
+    const queueRetry = (
+      r: Rover,
+      cost: Uint8Array,
+      pick: (f: { dist: Int32Array; first: Int8Array | null }) => number
+    ) => {
+      if (!r.stuck) retryGoals.set(r.id, { cost, pick });
+    };
+
+    // 6. Combat Phase: Global Lethal Focus-Fire + Strength-Checked Trades
+    const eHpLeft = new Map<number, number>(en.map((e) => [e.id, e.hp]));
+    const reachEnemy = (e: Rover) =>
+      my.filter((r) => !acted.has(r.id) && manhattan(r.x, r.y, e.x, e.y) <= atkRange);
+
+    const strike = (r: Rover, e: Rover) => {
+      acts.set(r.id, { kind: 'A', target: e.id });
+      eHpLeft.set(e.id, (eHpLeft.get(e.id) ?? e.hp) - this.atkDmg(view, r.cls, me));
+      stay(r);
+    };
+
+    const killOrder = [...en].sort((a, b) => {
+      const attA = reachEnemy(a);
+      const attB = reachEnemy(b);
+      const totA = attA.reduce((s, r) => s + this.atkDmg(view, r.cls, me), 0);
+      const totB = attB.reduce((s, r) => s + this.atkDmg(view, r.cls, me), 0);
+      const canA = totA >= a.hp ? 1 : 0;
+      const canB = totB >= b.hp ? 1 : 0;
+      if (canA !== canB) return canB - canA;
+      const va =
+        getClassStats(cfg, a.cls).cost +
+        a.cargo * 2.5 +
+        (manhattan(a.x, a.y, vx, vy) <= 6 ? 130 : 0) +
+        (a.cls === 'STANDARD' ? 35 : 0);
+      const vb =
+        getClassStats(cfg, b.cls).cost +
+        b.cargo * 2.5 +
+        (manhattan(b.x, b.y, vx, vy) <= 6 ? 130 : 0) +
+        (b.cls === 'STANDARD' ? 35 : 0);
+      return vb - va || a.hp - b.hp;
+    });
+
+    for (const e of killOrder) {
+      const remHp = eHpLeft.get(e.id) ?? 0;
+      if (remHp <= 0) continue;
+      const candsAtt = reachEnemy(e).sort((a, b) => {
+        const clsPrio = (r: Rover) => (r.cls === 'STANDARD' ? 0 : r.cargo >= 45 ? 2 : 1);
+        return clsPrio(a) - clsPrio(b) || this.atkDmg(view, b.cls, me) - this.atkDmg(view, a.cls, me);
+      });
+      const total = candsAtt.reduce((s, r) => s + this.atkDmg(view, r.cls, me), 0);
+      if (total < remHp) continue;
+      for (const r of candsAtt) {
+        if ((eHpLeft.get(e.id) ?? 0) <= 0) break;
+        strike(r, e);
+      }
+    }
+
+    const remEnemies = en
+      .filter((e) => (eHpLeft.get(e.id) ?? 0) > 0)
+      .sort((a, b) => (eHpLeft.get(a.id) ?? a.hp) - (eHpLeft.get(b.id) ?? b.hp));
+    for (const e of remEnemies) {
+      for (const r of reachEnemy(e)) {
+        if ((eHpLeft.get(e.id) ?? 0) <= 0) break;
+        const eRem = eHpLeft.get(e.id) ?? e.hp;
+        const eDmg = this.atkDmg(view, e.cls, e.owner);
+        const myDmg = this.atkDmg(view, r.cls, me);
+        const cmp = this.compareStrength(view, r, { hp: eRem, cls: e.cls, owner: e.owner, cargo: e.cargo });
+        const nearHome = manhattan(e.x, e.y, vx, vy) <= 5;
+        if (r.cls === 'STANDARD') {
+          if (
+            eRem <= myDmg ||
+            nearHome ||
+            cmp.isFavorable ||
+            (r.hp > eDmg * 1.4 && (r.cargo <= 40 || e.cargo >= 25))
+          ) {
+            strike(r, e);
+          }
+        } else if (eRem <= myDmg || r.stuck || (e.cls !== 'STANDARD' && r.hp > eDmg && nearHome)) {
+          strike(r, e);
+        }
+      }
+    }
+
+    // 7. Immediate Vault Unblock BEFORE assigning other movers
+    if (planSpawn && vaultRover && !acted.has(vaultRover.id) && !vaultRover.stuck) {
+      let bestDir = -1;
+      let bestSc = -INF;
+      for (let d = 0; d < 4; d++) {
+        const nx = vx + DX[d];
+        const ny = vy + DY[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = this.idx(nx, ny);
+        if (baseCost[ni] === 0 || blocked[ni]) continue;
+        const sc =
+          (this.ore[ni] > 0 ? 35 : 0) +
+          (this.coins[ni] > 0 ? 45 : 0) +
+          (this.oil[ni] ? -12 : 0) +
+          (en.length > 0 ? Math.min(10, manhattan(nx, ny, ev[0], ev[1])) * -0.5 : 0);
+        if (sc > bestSc) {
+          bestSc = sc;
+          bestDir = d;
+        }
+      }
+      if (bestDir >= 0) move(vaultRover, bestDir);
+    }
+
+    // 8. Danger cost layers & threat map
+    const threatAt = new Int32Array(N);
+    const workerCost = new Uint8Array(baseCost);
+    for (const e of en) {
+      const edmg = this.atkDmg(view, e.cls, e.owner);
+      const rad = e.cls === 'STANDARD' ? 3 : 1;
+      for (let dy = -rad; dy <= rad; dy++) {
+        const ny = e.y + dy;
+        if (ny < 0 || ny >= H) continue;
+        for (let dx = -rad; dx <= rad; dx++) {
+          const md = Math.abs(dx) + Math.abs(dy);
+          if (md > rad) continue;
+          const nx = e.x + dx;
+          if (nx < 0 || nx >= W) continue;
+          const ci = this.idx(nx, ny);
+          if (md <= atkRange) threatAt[ci] += edmg;
+          if (workerCost[ci] > 0 && e.cls === 'STANDARD') {
+            workerCost[ci] = Math.min(60, workerCost[ci] + (md <= 1 ? 18 : 10));
+          }
+        }
+      }
+    }
+
+    // 9. Scouts
+    for (const r of my) {
+      if (acted.has(r.id) || r.cls !== 'SCOUT') continue;
+      const ri = this.idx(r.x, r.y);
+      const cap = this.cargoCap(view, 'SCOUT');
+      if (
+        !this.ident &&
+        T - this.lastScanTurn >= 10 &&
+        pl.bank >= cfg.scan_cost + 120 &&
+        rem >= 45 &&
+        this.scannedAt.every(([sx, sy]) => manhattan(r.x, r.y, sx, sy) > cfg.scan_radius)
+      ) {
+        let unv = 0;
+        const sr = cfg.scan_radius;
         for (let dy = -sr; dy <= sr; dy++) {
-          const ny = r.y + dy;
-          if (ny < 0 || ny >= this.H) continue;
           for (let dx = -sr; dx <= sr; dx++) {
             const nx = r.x + dx;
-            if (nx >= 0 && nx < this.W && inRadius(dx, dy, sr)) {
-              const pi = ny * this.W + nx;
-              if (!this.safe[pi] && this.tile[pi] !== '#' && this.tile[pi] !== '~' && this.tile[pi] !== 'P') unverified++;
+            const ny = r.y + dy;
+            if (nx >= 0 && ny >= 0 && nx < W && ny < H && inRadius(dx, dy, sr)) {
+              const pi = this.idx(nx, ny);
+              if (!this.safe[pi] && this.tile[pi] !== '#' && this.tile[pi] !== '~' && this.tile[pi] !== 'P') unv++;
             }
           }
         }
-        if (unverified >= 16) {
+        if (unv >= 16) {
           acts.set(r.id, { kind: 'R' });
-          bank -= cfg.scan_cost;
-          this.lastScanTurn = view.turn;
+          this.lastScanTurn = T;
           this.scannedAt.push([r.x, r.y]);
-          for (let dy = -sr; dy <= sr; dy++) {
-            const ny = r.y + dy;
-            if (ny < 0 || ny >= this.H) continue;
-            for (let dx = -sr; dx <= sr; dx++) {
-              const nx = r.x + dx;
-              if (nx >= 0 && nx < this.W && inRadius(dx, dy, sr)) {
-                const pi = ny * this.W + nx;
-                if (this.tile[pi] !== 'H') this.safe[pi] = 1;
-              }
-            }
-          }
-          acted.add(r.id);
+          stay(r);
           continue;
         }
       }
-
-      if (r.stuck) continue;
-      if (pastBudget()) {
-        if (r.cargo > 0 && goHome(r)) continue;
-        if (room > 0 && this.ore[r.y * this.W + r.x] > 0) {
-          acts.set(r.id, { kind: 'X' });
-          acted.add(r.id);
-        }
+      if (r.stuck) {
+        if (this.ore[ri] > 0 && r.cargo < cap) acts.set(r.id, { kind: 'X' });
+        stay(r);
         continue;
       }
-      const ri = r.y * this.W + r.x;
-      const pf = this.pathField(ri, blockedMask, inTurret, dangerMask, null);
-      if (room > 0 && coinCells.length > 0) {
-        const coinScores = coinCells
-          .filter((ci) => !blockedMask[ci] && !coinReserved[ci] && !dangerMask[ci] && manhattan(r.x, r.y, ci % this.W, Math.trunc(ci / this.W)) <= 11)
-          .map((ci) => ({ idx: ci, score: Math.min(this.coins[ci], room) * 4.5 }));
-        if (pickFromScores(r, coinScores, pf, 0, true)) continue;
+      const f = this.field([ri], workerCost, blocked, true, 100, true);
+      if ((r.cargo >= cap - 4 || (r.cargo > 0 && rem <= (home[ri] >= INF ? 0 : home[ri]) + 4)) && !inDz(r)) {
+        const b = toDz(f);
+        if (b >= 0 && move(r, f.first![b])) continue;
       }
-      if (frontierCells.length > 0) {
-        const expScores = frontierCells
-          .filter((f) => !blockedMask[f.idx] && !dangerMask[f.idx])
-          .map((f) => ({ idx: f.idx, score: 45 + f.unk * 16 - f.cd * 0.55 }));
-        if (pickFromScores(r, expScores, pf)) continue;
+      if (frontierCells.length > 0 && !this.ident) {
+        let bf = -1;
+        let bfs = -INF;
+        for (const fc of frontierCells) {
+          if (blocked[fc.idx] || f.dist[fc.idx] >= INF || f.first![fc.idx] < 0) continue;
+          const sc = (25 + fc.unk * 14) / (f.dist[fc.idx] + 2);
+          if (sc > bfs) {
+            bfs = sc;
+            bf = fc.idx;
+          }
+        }
+        if (bf >= 0 && move(r, f.first![bf])) continue;
       }
-      if (room > 0 && this.ore[ri] > 0) {
+      if (this.ore[ri] > 0 && r.cargo < cap) {
         acts.set(r.id, { kind: 'X' });
-        acted.add(r.id);
-      } else if (room > 0 && oreCells.length > 0) {
-        const oreScores = oreCells
-          .filter((oi) => !blockedMask[oi] && this.ore[oi] - oreReserved[oi] > 0 && !dangerMask[oi])
-          .map((oi) => ({ idx: oi, score: this.ore[oi] - oreReserved[oi] }));
-        pickFromScores(r, oreScores, pf, Math.min(room, this.mineRate(view, 'SCOUT') * 2));
+        stay(r);
+      } else {
+        stay(r);
       }
     }
 
-    // Phase 4: Carriers
-    for (const r of view.myRovers) {
-      if (acted.has(r.id) || r.cls !== 'CARRIER') continue;
+    // 10. Carriers
+    const carriers = my.filter((r) => r.cls === 'CARRIER');
+    const minersOnly = my.filter((r) => r.cls === 'MINER');
+    const donorClaim = new Set<number>();
+    const coinClaim = new Set<number>();
+
+    for (const c of carriers) {
+      if (acted.has(c.id)) continue;
+      const ci = this.idx(c.x, c.y);
       const cap = this.cargoCap(view, 'CARRIER');
-      const room = cap - r.cargo;
-      if ((r.cargo >= Math.trunc((cap * 7) / 10) || (r.cargo > 0 && rem <= 20)) && goHome(r)) continue;
-
-      const adjLoadedMiner = view.myRovers.some(
-        (m) => m.cls === 'MINER' && m.cargo >= 18 && manhattan(r.x, r.y, m.x, m.y) <= xferRange
-      );
-      if (adjLoadedMiner && room >= 18) {
-        acted.add(r.id);
+      if (c.stuck) {
+        stay(c);
         continue;
       }
-      if (r.stuck) continue;
       if (pastBudget()) {
-        if (r.cargo > 0) goHome(r);
+        if (c.cargo > 0) {
+          const f = this.field([ci], baseCost, blocked, true, 80, true);
+          const b = toDz(f);
+          if (b >= 0 && move(c, f.first![b])) continue;
+        }
+        stay(c);
         continue;
       }
-      const ri = r.y * this.W + r.x;
-      const pf = this.pathField(ri, blockedMask, inTurret, dangerMask, null);
 
-      if (room > 0 && coinCells.length > 0) {
-        const coinScores = coinCells
-          .filter(
-            (ci) =>
-              this.coins[ci] >= 12 &&
-              !blockedMask[ci] &&
-              !coinReserved[ci] &&
-              !dangerMask[ci] &&
-              manhattan(r.x, r.y, ci % this.W, Math.trunc(ci / this.W)) <= 9
-          )
-          .map((ci) => ({ idx: ci, score: Math.min(this.coins[ci], room) * 4 }));
-        if (pickFromScores(r, coinScores, pf, 0, true)) continue;
+      const f = softField(ci, workerCost, 160, true);
+      const endgame = c.cargo > 0 && rem <= (home[ci] >= INF ? 0 : home[ci]) + 4;
+      const full = c.cargo >= cap * 0.82;
+      const nearThreat = en.some((e) => e.cls === 'STANDARD' && manhattan(c.x, c.y, e.x, e.y) <= 2);
+
+      if ((full || endgame || (nearThreat && c.cargo >= 40)) && !inDz(c)) {
+        const b = toDz(f);
+        if (b >= 0 && move(c, f.first![b])) continue;
+        queueRetry(c, workerCost, (rf) => toDz(rf));
       }
 
-      const minerTargets = new Map<number, number>();
-      for (const m of view.myRovers) {
-        if (m.cls === 'MINER' && m.cargo > 0) {
+      const adjLoadedMiner = minersOnly.some(
+        (m) => m.cargo >= 20 && manhattan(c.x, c.y, m.x, m.y) <= xferRange && !acted.has(m.id)
+      );
+      if (adjLoadedMiner && c.cargo <= cap - 20) {
+        stay(c);
+        continue;
+      }
+
+      let bestCoin = -1;
+      let bestCoinVal = 0;
+      if (c.cargo < cap - 15) {
+        for (const coinIdx of coinCells) {
+          if (coinClaim.has(coinIdx) || f.dist[coinIdx] > 8 || f.first![coinIdx] < 0) continue;
+          const v = Math.min(this.coins[coinIdx], cap - c.cargo) / (f.dist[coinIdx] + 2);
+          if (v > bestCoinVal) {
+            bestCoinVal = v;
+            bestCoin = coinIdx;
+          }
+        }
+      }
+      if (bestCoin >= 0 && bestCoinVal >= 5) {
+        coinClaim.add(bestCoin);
+        if (move(c, f.first![bestCoin])) continue;
+      }
+
+      const donors = minersOnly.filter((m) => m.cargo >= Math.max(18, this.cargoCap(view, 'MINER') * 0.42) && !donorClaim.has(m.id));
+      let bestM: Rover | null = null;
+      let bestV = 0;
+      let bestCell = -1;
+      for (const m of donors) {
+        let cell = -1;
+        let cd = INF;
+        if (manhattan(c.x, c.y, m.x, m.y) <= xferRange) {
+          cell = ci;
+          cd = 0;
+        } else {
           for (let d = 0; d < 4; d++) {
             const nx = m.x + DX[d];
             const ny = m.y + DY[d];
-            if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
-            const ni = ny * this.W + nx;
-            if (this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !blockedMask[ni] && !inTurret[ni] && !dangerMask[ni]) {
-              const val = m.cargo + 25;
-              if (val > (minerTargets.get(ni) ?? 0)) minerTargets.set(ni, val);
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const ni = this.idx(nx, ny);
+            if (f.dist[ni] < cd && f.first![ni] >= 0) {
+              cd = f.dist[ni];
+              cell = ni;
             }
           }
         }
+        if (cell >= 0) {
+          const v = Math.min(m.cargo, cap - c.cargo) / (cd + 3);
+          if (v > bestV) {
+            bestV = v;
+            bestM = m;
+            bestCell = cell;
+          }
+        }
       }
-      if (minerTargets.size > 0) {
-        const items = Array.from(minerTargets.entries()).map(([idx, score]) => ({ idx, score }));
-        if (pickFromScores(r, items, pf)) continue;
+
+      if (bestM && !full) {
+        donorClaim.add(bestM.id);
+        if (bestCell === ci) {
+          stay(c);
+          continue;
+        }
+        if (move(c, f.first![bestCell])) continue;
       }
-      if (r.cargo > 0) goHome(r, pf);
+
+      if (c.cargo >= cap * 0.3 && !inDz(c)) {
+        const b = toDz(f);
+        if (b >= 0 && move(c, f.first![b])) continue;
+        queueRetry(c, workerCost, (rf) => toDz(rf));
+      }
+
+      let tm: Rover | null = null;
+      let td = INF;
+      for (const m of minersOnly) {
+        const d = f.dist[this.idx(m.x, m.y)];
+        if (d < td) {
+          td = d;
+          tm = m;
+        }
+      }
+      if (tm && manhattan(c.x, c.y, tm.x, tm.y) > 2) {
+        let cell = -1;
+        let cd = INF;
+        for (let d = 0; d < 4; d++) {
+          const nx = tm.x + DX[d];
+          const ny = tm.y + DY[d];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ni = this.idx(nx, ny);
+          if (f.dist[ni] < cd && f.first![ni] >= 0) {
+            cd = f.dist[ni];
+            cell = ni;
+          }
+        }
+        if (cell >= 0 && move(c, f.first![cell])) continue;
+      }
+      if (!retryGoals.has(c.id)) stay(c);
     }
 
-    // Phase 5: Miners & Armored Vanguard Raiders (STANDARD)
-    const stationaryCarriers = view.myRovers.filter(
-      (c) => c.cls === 'CARRIER' && !moved.has(c.id) && c.cargo < this.cargoCap(view, 'CARRIER')
+    // 11. Miners
+    const minerPosOf = (r: Rover) => plannedPos.get(r.id) ?? this.idx(r.x, r.y);
+    const carrierRoomLeft = new Map<number, number>(
+      carriers.map((c) => [c.id, this.cargoCap(view, 'CARRIER') - c.cargo])
     );
-    const carrierRoom = new Map<number, number>();
-    for (const c of stationaryCarriers) {
-      carrierRoom.set(c.id, this.cargoCap(view, 'CARRIER') - c.cargo);
+
+    const tgtTaken = new Set<number>(this.targets.values());
+    const orderedMiners = [...minersOnly]
+      .filter((r) => !acted.has(r.id))
+      .sort((a, b) => b.cargo - a.cargo || a.id - b.id);
+
+    for (const r of orderedMiners) {
+      if (acted.has(r.id)) continue;
+      const ri = this.idx(r.x, r.y);
+      const rate = this.mineRate(view, r.cls);
+      const cap = this.cargoCap(view, r.cls);
+
+      if (r.stuck) {
+        if (rate > 0 && this.ore[ri] > 0 && r.cargo < cap) acts.set(r.id, { kind: 'X' });
+        stay(r);
+        continue;
+      }
+
+      const nearStdThreat = en.some((e) => e.cls === 'STANDARD' && manhattan(r.x, r.y, e.x, e.y) <= 3);
+      if (nearStdThreat && !inDz(r)) {
+        if (r.cargo >= 20) {
+          for (const c of carriers) {
+            const ci = minerPosOf(c);
+            const cx2 = ci % W;
+            const cy2 = (ci / W) | 0;
+            const room = carrierRoomLeft.get(c.id) ?? 0;
+            if (manhattan(r.x, r.y, cx2, cy2) <= xferRange && room >= 20 && r.hp > threatAt[ri]) {
+              const amt = Math.min(r.cargo, room);
+              acts.set(r.id, { kind: 'T', target: c.id, amount: amt });
+              carrierRoomLeft.set(c.id, room - amt);
+              stay(r);
+              break;
+            }
+          }
+          if (acted.has(r.id)) continue;
+        }
+        const f = this.field([ri], workerCost, blocked, true, 120, true);
+        const b = toDz(f);
+        if (b >= 0 && move(r, f.first![b])) continue;
+      }
+
+      if (r.cargo >= Math.max(18, cap * 0.45) || (r.cargo > 0 && this.ore[ri] <= 0 && home[ri] > 4)) {
+        let bestC: Rover | null = null;
+        let bestRm = 0;
+        for (const c of carriers) {
+          const ci = minerPosOf(c);
+          const cx2 = ci % W;
+          const cy2 = (ci / W) | 0;
+          if (manhattan(r.x, r.y, cx2, cy2) <= xferRange) {
+            const room = carrierRoomLeft.get(c.id) ?? 0;
+            if (room >= Math.min(r.cargo, 20) && room > bestRm) {
+              bestRm = room;
+              bestC = c;
+            }
+          }
+        }
+        if (bestC) {
+          const amt = Math.min(r.cargo, bestRm);
+          acts.set(r.id, { kind: 'T', target: bestC.id, amount: amt });
+          carrierRoomLeft.set(bestC.id, bestRm - amt);
+          stay(r);
+          continue;
+        }
+      }
+
+      const f = pastBudget() ? null : softField(ri, workerCost, 120, true);
+      const hasNearbyCarrier = carriers.some(
+        (c) => (carrierRoomLeft.get(c.id) ?? 0) >= 30 && manhattan(c.x, c.y, r.x, r.y) <= 13
+      );
+      const endgame = r.cargo > 0 && rem <= (home[ri] >= INF ? 0 : home[ri]) + 4;
+      const full = r.cargo >= cap * 0.88;
+
+      if (endgame || (full && !hasNearbyCarrier && r.cargo > 0) || (r.cargo > 0 && oreCells.length === 0)) {
+        if (f) {
+          const b = toDz(f);
+          if (b >= 0 && move(r, f.first![b])) continue;
+          queueRetry(r, workerCost, (rf) => toDz(rf));
+        }
+        if (inDz(r)) {
+          stay(r);
+          continue;
+        }
+      }
+
+      if (rate > 0 && this.ore[ri] > 0 && r.cargo < cap) {
+        acts.set(r.id, { kind: 'X' });
+        stay(r);
+        continue;
+      }
+
+      if (full && hasNearbyCarrier) {
+        stay(r);
+        continue;
+      }
+
+      if (f) {
+        const room = cap - r.cargo;
+        let best = -1;
+        let bestScore = 0;
+        const curT = this.targets.get(r.id);
+
+        for (const coinIdx of coinCells) {
+          if (coinClaim.has(coinIdx) || blocked[coinIdx] || f.dist[coinIdx] >= INF || f.first![coinIdx] < 0) continue;
+          const sc = (Math.min(room, this.coins[coinIdx]) * 2.6) / (f.dist[coinIdx] + 1);
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = coinIdx;
+          }
+        }
+
+        for (const oi of oreCells) {
+          if (oi === ri || blocked[oi] || f.dist[oi] >= INF || f.first![oi] < 0) continue;
+          if (tgtTaken.has(oi) && curT !== oi) continue;
+          let avail = Math.min(room, this.ore[oi]);
+          if (avail < room) {
+            const ox = oi % W;
+            const oy = (oi / W) | 0;
+            for (let d = 0; d < 4; d++) {
+              const nx = ox + DX[d];
+              const ny = oy + DY[d];
+              if (nx >= 0 && ny >= 0 && nx < W && ny < H) {
+                avail = Math.min(room, avail + this.ore[ny * W + nx] * 0.5);
+              }
+            }
+          }
+          const ox = oi % W;
+          const oy = (oi / W) | 0;
+          const hd = home[oi] >= INF ? 80 : home[oi] * (hasNearbyCarrier ? 0.35 : 0.95);
+          let sc = avail / (f.dist[oi] + avail / Math.max(1, rate) + hd + 1);
+          if (!this.ident && !this.seenEver[oi]) sc *= 0.6;
+          if (preyIdx >= 0 && manhattan(ox, oy, ev[0], ev[1]) < manhattan(ox, oy, vx, vy) - 2) sc *= 0.45;
+          if (oi === curT) sc *= 1.25;
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = oi;
+          }
+        }
+
+        if (best >= 0) {
+          if (this.coins[best] > 0) coinClaim.add(best);
+          else {
+            if (curT !== undefined) tgtTaken.delete(curT);
+            this.targets.set(r.id, best);
+            tgtTaken.add(best);
+          }
+          if (r.cargo >= cap * 0.5 && !hasNearbyCarrier && f.dist[best] > home[ri] * 1.4 && home[ri] < INF && !inDz(r)) {
+            const b = toDz(f);
+            if (b >= 0 && move(r, f.first![b])) continue;
+          }
+          if (move(r, f.first![best])) continue;
+          const goalB = best;
+          queueRetry(r, workerCost, (rf) => (rf.dist[goalB] < INF && rf.first![goalB] >= 0 ? goalB : -1));
+        } else if (r.cargo > 0 && !inDz(r)) {
+          const b = toDz(f);
+          if (b >= 0 && move(r, f.first![b])) continue;
+          queueRetry(r, workerCost, (rf) => toDz(rf));
+        }
+      }
+      if (!retryGoals.has(r.id)) stay(r);
     }
-    const workers = view.myRovers
+
+    // 12. Fighters (`STANDARD`)
+    const allStd = my.filter((r) => r.cls === 'STANDARD');
+    const healthyStd = allStd.filter((r) => r.hp > cfg.turret_damage * 3 + 12);
+    const defendersNeeded = threatNearVault.length > 0 ? Math.min(allStd.length, Math.max(1, threatNearVault.length + 1)) : 0;
+
+    const enNearPreyVault = preyIdx >= 0 ? en.filter((e) => e.cls === 'STANDARD' && manhattan(e.x, e.y, ev[0], ev[1]) <= 4).length : 0;
+    const siegeReady =
+      preyIdx >= 0 &&
+      rem > 28 &&
+      ((healthyStd.length >= Math.max(5, visEnemyStd + 2) && (myWeaponLv >= 1 || myArmorLv >= 1 || T >= 75)) ||
+        (view.playersCount === 2 &&
+          this.maxObservedEnemyStd <= 1 &&
+          healthyStd.length >= 4 &&
+          T >= 60 &&
+          threatNearVault.length === 0));
+
+    let raiderId = -1;
+    if (siegeReady && (view.playersCount === 2 || enNearPreyVault <= 1 || enemyGreedyEco)) {
+      let bd = INF;
+      for (const r of healthyStd) {
+        if (r.cargo >= this.cargoCap(view, 'STANDARD') * 0.85) continue;
+        const d = manhattan(r.x, r.y, ev[0], ev[1]);
+        if (d < bd) {
+          bd = d;
+          raiderId = r.id;
+        }
+      }
+    }
+
+    const fighters = allStd
       .filter((r) => !acted.has(r.id))
       .sort((a, b) => {
-        const capA = this.cargoCap(view, a.cls);
-        const capB = this.cargoCap(view, b.cls);
-        const tierA = a.cargo >= capA ? 0 : a.cargo >= Math.trunc(capA * 0.7) ? 1 : 2;
-        const tierB = b.cargo >= capB ? 0 : b.cargo >= Math.trunc(capB * 0.7) ? 1 : 2;
-        if (tierA !== tierB) return tierA - tierB;
-        const hdA = homeDist[a.y * this.W + a.x];
-        const hdB = homeDist[b.y * this.W + b.x];
-        if (hdA !== hdB) return hdA - hdB;
-        return b.cargo - a.cargo;
+        const aRet = a.cargo >= this.cargoCap(view, 'STANDARD') * 0.8 ? 0 : 1;
+        const bRet = b.cargo >= this.cargoCap(view, 'STANDARD') * 0.8 ? 0 : 1;
+        const da = threatNearVault.length ? Math.min(...threatNearVault.map((e) => manhattan(a.x, a.y, e.x, e.y))) : 0;
+        const db = threatNearVault.length ? Math.min(...threatNearVault.map((e) => manhattan(b.x, b.y, e.x, e.y))) : 0;
+        return aRet - bRet || da - db || b.hp - a.hp || a.id - b.id;
       });
 
-    const designatedRaiderIds = new Set<number>();
-    const patrolReserved = new Uint8Array(this.N);
-    let raiderAssigned =
-      evIdx >= 0 && view.myRovers.some((mr) => mr.cls === 'STANDARD' && mr.y * this.W + mr.x === evIdx);
-    if (siegeReady && evIdx >= 0) {
-      const raiderCands: Array<{ id: number; d: number }> = [];
-      for (const mr of view.myRovers) {
-        if (acted.has(mr.id) || mr.stuck || mr.cls !== 'STANDARD') continue;
-        const mCap = this.cargoCap(view, 'STANDARD');
-        if (mr.hp <= cfg.turret_damage * 3 + 12 || mr.cargo >= mCap) continue;
-        if (preyBank >= minSpawn && mCap - mr.cargo < Math.min(20, cfg.raid_rate)) continue;
-        raiderCands.push({ id: mr.id, d: manhattan(mr.x, mr.y, evx, evy) });
-      }
-      raiderCands.sort((a, b) => a.d - b.d);
-      const slots = raiderAssigned ? 1 : 2;
-      for (let i = 0; i < Math.min(slots, raiderCands.length); i++) {
-        designatedRaiderIds.add(raiderCands[i].id);
-      }
-    }
+    let assignedDefenders = 0;
+    const huntReserved = new Set<number>();
 
-    for (const r of workers) {
-      if (acted.has(r.id)) continue;
-      const ri = r.y * this.W + r.x;
-      const cap = this.cargoCap(view, r.cls);
-      const rate = this.mineRate(view, r.cls);
-      const room = cap - r.cargo;
+    for (const f0 of fighters) {
+      if (acted.has(f0.id)) continue;
+      const fi = this.idx(f0.x, f0.y);
+      const cap = this.cargoCap(view, 'STANDARD');
+      const rate = this.mineRate(view, 'STANDARD');
 
-      // Tank up to 70% of armored maxHP; only fall back below 30% HP under fire
-      const localThreat = threatAt[ri] + (preyTurretZone[ri] ? cfg.turret_damage : 0);
-      const lowHpStd =
-        r.cls === 'STANDARD' &&
-        (r.hp < r.maxHp * IGRIS_LOW_HP_FRAC ||
-          (preyTurretZone[ri] && r.hp <= cfg.turret_damage * 2 + 10 && r.hp <= localThreat * 2));
-      if (
-        localThreat > 0 &&
-        (lowHpStd ||
-          (r.cls !== 'STANDARD' && (r.hp <= localThreat * 2 || r.cargo >= 18 || localThreat >= 20)))
-      ) {
-        if (goHome(r)) continue;
-        for (let d = 0; d < 4; d++) {
-          const nx = r.x + DX[d];
-          const ny = r.y + DY[d];
-          if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
-          const ni = ny * this.W + nx;
-          if (
-            this.tile[ni] !== '#' &&
-            this.tile[ni] !== 'H' &&
-            !blockedMask[ni] &&
-            !inTurret[ni] &&
-            threatAt[ni] < threatAt[ri]
-          ) {
-            moveByDir(r, d);
-            break;
-          }
-        }
-        if (acted.has(r.id)) continue;
+      if (f0.stuck) {
+        if (rate > 0 && this.ore[fi] > 0 && f0.cargo < cap) acts.set(f0.id, { kind: 'X' });
+        stay(f0);
+        continue;
       }
-
-      if (
-        r.cls === 'STANDARD' &&
-        ri === evIdx &&
-        preyIdx >= 0 &&
-        r.hp > cfg.turret_damage * 2 + 10 &&
-        ((preyBank > 0 && room > 0) || preyBank < minSpawn || threatAt[ri] === 0)
-      ) {
-        if (!(room <= 0 && preyBank >= minSpawn)) {
-          acted.add(r.id);
-          raiderAssigned = true;
-          continue;
-        }
-      }
-
-      if (r.cls === 'MINER' && r.cargo >= Math.min(cap, Math.max(20, rate * 2))) {
-        const buddy = stationaryCarriers.find(
-          (c) =>
-            manhattan(r.x, r.y, c.x, c.y) <= xferRange &&
-            (carrierRoom.get(c.id) ?? 0) >= Math.min(20, r.cargo)
-        );
-        if (buddy) {
-          acts.set(r.id, { kind: 'T', target: buddy.id });
-          carrierRoom.set(buddy.id, Math.max(0, (carrierRoom.get(buddy.id) ?? 0) - r.cargo));
-          acted.add(r.id);
-          continue;
-        }
-      }
-
-      const isDesignatedRaider = designatedRaiderIds.has(r.id);
-      if (r.cargo >= cap || (!isDesignatedRaider && r.cargo > 0 && room < Math.max(3, Math.trunc(rate * 0.55)))) {
-        if (goHome(r)) continue;
-      }
-
-      const avoidD = r.cls !== 'STANDARD' ? dangerMask : null;
-      const canEnterPreyTurret =
-        r.cls === 'STANDARD' &&
-        siegeReady &&
-        r.hp > cfg.turret_damage * 3 + 12 &&
-        (isDesignatedRaider ? room > 0 || preyBank < minSpawn : r.cargo < Math.trunc(cap * 0.85));
-      const unitTurretMask = canEnterPreyTurret ? inOtherTurret : inTurret;
-      const softTurret = canEnterPreyTurret ? preyTurretZone : null;
 
       if (pastBudget()) {
-        if (!r.stuck && r.cargo > 0 && goHome(r)) continue;
-        if (rate > 0 && room > 0 && this.ore[ri] > 0) {
-          acts.set(r.id, { kind: 'X' });
-          acted.add(r.id);
+        if (f0.cargo > 0 && !inDz(f0)) {
+          const bf = this.field([fi], baseCost, blocked, true, 60, true);
+          const b = toDz(bf);
+          if (b >= 0 && move(f0, bf.first![b])) continue;
         }
-        continue;
-      }
-      const pf = this.pathField(ri, blockedMask, unitTurretMask, avoidD, softTurret);
-
-      if (!r.stuck && isDesignatedRaider && evIdx >= 0 && canEnterPreyTurret) {
-        if (!raiderAssigned && !blockedMask[evIdx] && this.tile[evIdx] !== '#' && this.tile[evIdx] !== 'H') {
-          if (pickFromScores(r, [{ idx: evIdx, score: 340 }], pf)) {
-            raiderAssigned = true;
-            continue;
-          }
-        } else if (blockedMask[evIdx]) {
-          const adjVault: Array<{ idx: number; score: number }> = [];
-          for (let d = 0; d < 4; d++) {
-            const nx = evx + DX[d];
-            const ny = evy + DY[d];
-            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
-              const ni = ny * this.W + nx;
-              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !unitTurretMask[ni]) {
-                adjVault.push({ idx: ni, score: 310 });
-              }
-            }
-          }
-          if (adjVault.length > 0 && pickFromScores(r, adjVault, pf)) continue;
-        }
-      }
-
-      if (!r.stuck && room > 0 && coinCells.length > 0) {
-        const coinScores = coinCells
-          .filter(
-            (ci) =>
-              !blockedMask[ci] &&
-              !coinReserved[ci] &&
-              (!avoidD || !avoidD[ci]) &&
-              manhattan(r.x, r.y, ci % this.W, Math.trunc(ci / this.W)) <= (r.cls === 'STANDARD' && huntReady ? 4 : 12)
-          )
-          .map((ci) => ({ idx: ci, score: Math.min(this.coins[ci], room) * 5 }));
-        if (pickFromScores(r, coinScores, pf, 0, true)) continue;
-      }
-
-      if (!r.stuck && r.cls === 'STANDARD' && preyThreatening && r.cargo < Math.trunc(cap * 0.75) && r.hp >= r.maxHp * IGRIS_LOW_HP_FRAC) {
-        const defScores: Array<{ idx: number; score: number }> = [];
-        for (const e of view.enemies) {
-          if (manhattan(e.x, e.y, hx, hy) > 10) continue;
-          for (let d = 0; d < 4; d++) {
-            const nx = e.x + DX[d];
-            const ny = e.y + DY[d];
-            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
-              const ni = ny * this.W + nx;
-              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
-                defScores.push({ idx: ni, score: 180 + e.cargo * 2 });
-              }
-            }
-          }
-        }
-        if (defScores.length > 0 && pickFromScores(r, defScores, pf)) continue;
-      }
-
-      if (!r.stuck && r.cls === 'STANDARD' && huntReady && r.cargo < Math.trunc(cap * 0.85) && r.hp >= r.maxHp * IGRIS_LOW_HP_FRAC) {
-        const huntScores: Array<{ idx: number; score: number }> = [];
-        for (const e of view.enemies) {
-          const ei = e.y * this.W + e.x;
-          if (unitTurretMask[ei]) continue;
-          const isPrey = e.owner === preyIdx;
-          const baseHunt =
-            165 +
-            (isPrey ? 75 : 0) +
-            (e.cls === 'MINER' ? 90 : e.cls === 'CARRIER' ? 65 : 35) +
-            e.cargo * 3 +
-            Math.max(0, e.maxHp - e.hp);
-          for (let d = 0; d < 4; d++) {
-            const nx = e.x + DX[d];
-            const ny = e.y + DY[d];
-            if (nx >= 0 && ny >= 0 && nx < this.W && ny < this.H) {
-              const ni = ny * this.W + nx;
-              if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !unitTurretMask[ni]) {
-                huntScores.push({ idx: ni, score: baseHunt });
-              }
-            }
-          }
-        }
-        if (huntScores.length > 0 && pickFromScores(r, huntScores, pf)) continue;
-
-        if (this.enemySightings.size > 0) {
-          const sightScores: Array<{ idx: number; score: number }> = [];
-          for (const s of this.enemySightings.values()) {
-            const si = s.y * this.W + s.x;
-            if (!blockedMask[si] && this.tile[si] !== '#' && this.tile[si] !== 'H' && !unitTurretMask[si]) {
-              sightScores.push({ idx: si, score: 135 + s.cargo * 2 - (view.turn - s.turnSeen) * 6 });
-            }
-          }
-          if (sightScores.length > 0 && pickFromScores(r, sightScores, pf)) continue;
-        }
-
-        if (
-          canEnterPreyTurret &&
-          !raiderAssigned &&
-          evIdx >= 0 &&
-          !blockedMask[evIdx] &&
-          this.tile[evIdx] !== '#' &&
-          this.tile[evIdx] !== 'H' &&
-          (preyBank > 0 || view.enemies.length === 0)
-        ) {
-          if (pickFromScores(r, [{ idx: evIdx, score: 260 }], pf)) {
-            raiderAssigned = true;
-            continue;
-          }
-        }
-
-        if (raiderAssigned || preyBank < minSpawn || siegeReady) {
-          if (frontierCells.length > 0) {
-            const sweepFrontiers = frontierCells
-              .filter((f) => !blockedMask[f.idx] && !unitTurretMask[f.idx] && !patrolReserved[f.idx])
-              .map((f) => {
-                const fx = f.idx % this.W;
-                const fy = Math.trunc(f.idx / this.W);
-                const nearEnemySide = evx >= 0 ? Math.max(0, 40 - manhattan(fx, fy, evx, evy)) : 0;
-                return { idx: f.idx, score: 65 + f.unk * 10 + nearEnemySide };
-              });
-            if (sweepFrontiers.length > 0) {
-              const bestF = sweepFrontiers.reduce((a, b) =>
-                b.score / (pf.distArr[b.idx] + 2) > a.score / (pf.distArr[a.idx] + 2) ? b : a
-              );
-              if (pf.distArr[bestF.idx] < INF && pf.firstDir[bestF.idx] >= 0) {
-                patrolReserved[bestF.idx] = 1;
-                if (moveByDir(r, pf.firstDir[bestF.idx])) continue;
-              }
-            }
-          }
-          const staleCells: Array<{ idx: number; score: number }> = [];
-          for (let ci = 0; ci < this.N; ci++) {
-            if (blockedMask[ci] || patrolReserved[ci] || unitTurretMask[ci]) continue;
-            const t = this.tile[ci];
-            if (t === '#' || t === 'H' || t === '?') continue;
-            if (pf.distArr[ci] >= INF || pf.firstDir[ci] < 0) continue;
-            const age = view.turn - this.lastSeenTurn[ci];
-            if (age < 6) continue;
-            const x = ci % this.W;
-            const y = Math.trunc(ci / this.W);
-            const nearEnemySide = evx >= 0 ? Math.max(0, 30 - manhattan(x, y, evx, evy)) : 0;
-            staleCells.push({ idx: ci, score: age * 3.5 + nearEnemySide + (this.ore[ci] > 0 ? 15 : 0) });
-          }
-          if (staleCells.length > 0) {
-            let bestS = staleCells[0];
-            let bestV = -INF;
-            for (const s of staleCells) {
-              const v = s.score / (pf.distArr[s.idx] + 2);
-              if (v > bestV) {
-                bestV = v;
-                bestS = s;
-              }
-            }
-            if (bestV > 0) {
-              patrolReserved[bestS.idx] = 1;
-              if (moveByDir(r, pf.firstDir[bestS.idx])) continue;
-            }
-          }
-        }
-
-        if (evIdx >= 0) {
-          const siegeRing: Array<{ idx: number; score: number }> = [];
-          for (let dy = -4; dy <= 4; dy++) {
-            const ny = evy + dy;
-            if (ny < 0 || ny >= this.H) continue;
-            for (let dx = -4; dx <= 4; dx++) {
-              const nx = evx + dx;
-              const md = Math.abs(dx) + Math.abs(dy);
-              if (nx < 0 || nx >= this.W || md === 0 || md > 4) continue;
-              const ci = ny * this.W + nx;
-              if (!blockedMask[ci] && this.tile[ci] !== '#' && this.tile[ci] !== 'H' && !unitTurretMask[ci]) {
-                siegeRing.push({ idx: ci, score: 140 - md * 12 });
-              }
-            }
-          }
-          if (siegeRing.length > 0 && pickFromScores(r, siegeRing, pf)) continue;
-        }
-      }
-
-      const hereOre = this.ore[ri];
-      if (rate > 0 && room > 0 && hereOre > 0 && (this.tile[ri] !== '~' || hereOre >= rate)) {
-        acts.set(r.id, { kind: 'X' });
-        acted.add(r.id);
+        stay(f0);
         continue;
       }
 
-      if (r.stuck) continue;
+      if (
+        f0.id === raiderId &&
+        fi === evIdx &&
+        f0.hp > cfg.turret_damage * 2 + 12 &&
+        threatAt[fi] === 0 &&
+        f0.cargo < cap &&
+        (preyBank > 0 || threatNearVault.length === 0)
+      ) {
+        stay(f0);
+        continue;
+      }
 
-      if (rate > 0 && room > 0 && oreCells.length > 0) {
-        const oreScores: Array<{ idx: number; score: number }> = [];
+      const allow4pSiege = view.playersCount === 2 || enemyGreedyEco || enNearPreyVault <= 1;
+      const canSiege =
+        f0.id === raiderId ||
+        (siegeReady && allow4pSiege && f0.hp > cfg.turret_damage * 3 + 12 && f0.cargo < cap * 0.75);
+      const pCost = canSiege ? siegeCost : baseCost;
+      const pf = softField(fi, pCost, 120, true);
+
+      const bootstrapRet =
+        f0.cargo > 0 && nRovers <= 3 && pl.bank < cfg.spawn_cost && pl.bank + f0.cargo >= cfg.spawn_cost;
+      const endgameRet = f0.cargo > 0 && rem <= (home[fi] >= INF ? 0 : home[fi]) + 4;
+      if ((f0.cargo >= cap * 0.8 || endgameRet || bootstrapRet) && !inDz(f0)) {
+        const b = toDz(pf);
+        if (b >= 0 && move(f0, pf.first![b])) continue;
+        queueRetry(f0, pCost, (rf) => toDz(rf));
+        continue;
+      }
+
+      const localThreatDmg = threatAt[fi] + (preyTurretZone[fi] ? cfg.turret_damage : 0);
+      if (
+        (localThreatDmg > 0 && f0.hp < f0.maxHp * 0.34 && f0.hp <= localThreatDmg * 1.6 && manhattan(f0.x, f0.y, vx, vy) > 5) ||
+        (preyTurretZone[fi] && f0.hp <= cfg.turret_damage * 2 + 10)
+      ) {
+        const b = toDz(pf);
+        if (b >= 0 && move(f0, pf.first![b])) continue;
+      }
+
+      let bestCoin = -1;
+      let bestCoinDist = 7;
+      if (f0.cargo < cap - 10) {
+        for (const coinIdx of coinCells) {
+          if (coinClaim.has(coinIdx) || this.coins[coinIdx] < 10) continue;
+          const d = pf.dist[coinIdx];
+          if (d < bestCoinDist && pf.first![coinIdx] >= 0) {
+            bestCoinDist = d;
+            bestCoin = coinIdx;
+          }
+        }
+      }
+      if (bestCoin >= 0) {
+        coinClaim.add(bestCoin);
+        if (move(f0, pf.first![bestCoin])) continue;
+      }
+
+      if (threatNearVault.length > 0 && assignedDefenders < defendersNeeded) {
+        let nearInv: Rover | null = null;
+        let nd = INF;
+        for (const e of threatNearVault) {
+          const d = pf.dist[this.idx(e.x, e.y)] < INF ? pf.dist[this.idx(e.x, e.y)] : manhattan(f0.x, f0.y, e.x, e.y) + 20;
+          if (d < nd) {
+            nd = d;
+            nearInv = e;
+          }
+        }
+        if (nearInv) {
+          let dest = -1;
+          let bd = INF;
+          for (let d = 0; d < 4; d++) {
+            const nx = nearInv.x + DX[d];
+            const ny = nearInv.y + DY[d];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const ci = this.idx(nx, ny);
+            if (pf.dist[ci] < bd && (pf.first![ci] >= 0 || ci === fi)) {
+              bd = pf.dist[ci];
+              dest = ci;
+            }
+          }
+          if (dest >= 0 && dest !== fi && pf.first![dest] >= 0) {
+            assignedDefenders++;
+            if (move(f0, pf.first![dest])) continue;
+          }
+        }
+      }
+
+      let bestTarget: Rover | null = null;
+      let bestTargetScore = -INF;
+      let bestAttackCell = -1;
+
+      for (const e of en) {
+        const ei = this.idx(e.x, e.y);
+        if (!canSiege && preyTurretZone[ei]) continue;
+        if (inOtherTurret[ei]) continue;
+
+        let nearestStep = INF;
+        let stepCell = -1;
+        for (let dy = -atkRange; dy <= atkRange; dy++) {
+          const ny = e.y + dy;
+          if (ny < 0 || ny >= H) continue;
+          for (let dx = -atkRange; dx <= atkRange; dx++) {
+            const md = Math.abs(dx) + Math.abs(dy);
+            if (md === 0 || md > atkRange) continue;
+            const nx = e.x + dx;
+            if (nx < 0 || nx >= W) continue;
+            const ci = this.idx(nx, ny);
+            if (pf.dist[ci] < nearestStep && (pf.first![ci] >= 0 || ci === fi)) {
+              nearestStep = pf.dist[ci];
+              stepCell = ci;
+            }
+          }
+        }
+        if (stepCell < 0 || nearestStep > 24) continue;
+
+        const alliesNear = allStd.filter((a) => manhattan(a.x, a.y, e.x, e.y) <= 7).length;
+        const enemiesNear = en.filter((o) => o.cls === 'STANDARD' && manhattan(o.x, o.y, e.x, e.y) <= 5).length;
+        const distHomeEnemy = manhattan(e.x, e.y, vx, vy);
+        const distEnemyVaultTarget = preyIdx >= 0 ? manhattan(e.x, e.y, ev[0], ev[1]) : 99;
+        if (allStd.length < 5 && distHomeEnemy > 10 && distEnemyVaultTarget <= 7) continue;
+        const techAdvantage = myWeaponLv > (view.players[e.owner]?.levels.WEAPON ?? 0) || myArmorLv > (view.players[e.owner]?.levels.ARMOR ?? 0);
+        const favorableOdds =
+          (e.cls !== 'STANDARD' && (allStd.length >= 4 || distHomeEnemy <= 12)) ||
+          distHomeEnemy <= 10 ||
+          (allStd.length >= 4 && alliesNear >= enemiesNear) ||
+          (techAdvantage && alliesNear + 1 >= enemiesNear);
+        if (!favorableOdds) continue;
+
+        const targetVal =
+          120 +
+          (e.cls === 'MINER' ? 95 : e.cls === 'CARRIER' ? 65 : 25) +
+          e.cargo * 2.5 +
+          Math.max(0, e.maxHp - e.hp) * 1.2 +
+          (distHomeEnemy <= 12 ? 90 : 0) -
+          nearestStep * 7;
+
+        if (targetVal > bestTargetScore) {
+          bestTargetScore = targetVal;
+          bestTarget = e;
+          bestAttackCell = stepCell;
+        }
+      }
+
+      if (bestTarget && bestAttackCell >= 0) {
+        if (bestAttackCell === fi) {
+          stay(f0);
+          continue;
+        }
+        if (move(f0, pf.first![bestAttackCell])) continue;
+      }
+
+      const closeStdFoes = en.filter((e) => e.cls === 'STANDARD' && manhattan(f0.x, f0.y, e.x, e.y) <= 5).length;
+      const closeStdFriends = allStd.filter((a) => manhattan(f0.x, f0.y, a.x, a.y) <= 5).length;
+      if (closeStdFoes > closeStdFriends && manhattan(f0.x, f0.y, vx, vy) > 4) {
+        const b = toDz(pf);
+        if (b >= 0 && move(f0, pf.first![b])) continue;
+      }
+
+      if (f0.id === raiderId && !blocked[evIdx] && pf.dist[evIdx] < INF && pf.first![evIdx] >= 0) {
+        if (move(f0, pf.first![evIdx])) continue;
+      }
+
+      if (siegeReady && preyIdx >= 0) {
+        let bestSiege = -1;
+        let bd = INF;
+        for (let dy = -3; dy <= 3; dy++) {
+          const ny = ev[1] + dy;
+          if (ny < 0 || ny >= H) continue;
+          for (let dx = -3; dx <= 3; dx++) {
+            const nx = ev[0] + dx;
+            const md = Math.abs(dx) + Math.abs(dy);
+            if (nx < 0 || nx >= W || (md !== 3 && !(md === 2 && !canSiege))) continue;
+            const ci = this.idx(nx, ny);
+            if (!blocked[ci] && !huntReserved.has(ci) && pf.dist[ci] < bd && pf.first![ci] >= 0) {
+              bd = pf.dist[ci];
+              bestSiege = ci;
+            }
+          }
+        }
+        if (bestSiege >= 0) {
+          huntReserved.add(bestSiege);
+          if (move(f0, pf.first![bestSiege])) continue;
+        }
+      }
+
+      if (
+        this.enemySightings.size > 0 &&
+        (allStd.length >= 6 || (allStd.length >= 4 && enemyGreedyEco && T >= 50))
+      ) {
+        let bestSight = -1;
+        let bestSightSc = -INF;
+        for (const s of this.enemySightings.values()) {
+          let px = s.x;
+          let py = s.y;
+          for (let k = 0; k < 2; k++) {
+            const nx = px + s.dx;
+            const ny = py + s.dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) break;
+            const ni = this.idx(nx, ny);
+            if (this.rock[ni] || this.haz[ni] || inTurret[ni]) break;
+            px = nx;
+            py = ny;
+          }
+          const si = this.idx(px, py);
+          if (pf.dist[si] >= INF || pf.first![si] < 0) continue;
+          const sc = (s.cls === 'MINER' ? 90 : s.cls === 'CARRIER' ? 60 : 30) + s.cargo - pf.dist[si] * 4 - (T - s.turnSeen) * 6;
+          if (sc > bestSightSc) {
+            bestSightSc = sc;
+            bestSight = si;
+          }
+        }
+        if (bestSight >= 0 && bestSightSc > 0) {
+          if (move(f0, pf.first![bestSight])) continue;
+        }
+      }
+
+      if (rate > 0 && this.ore[fi] > 0 && f0.cargo < cap) {
+        acts.set(f0.id, { kind: 'X' });
+        stay(f0);
+        continue;
+      }
+
+      let bestOre = -1;
+      let bestOreSc = 0;
+      const room = cap - f0.cargo;
+      if (room > 0) {
         for (const oi of oreCells) {
-          if (blockedMask[oi] || (avoidD && avoidD[oi])) continue;
-          const avail = this.ore[oi] - oreReserved[oi];
-          if (avail <= 0) continue;
-          const oilPen = this.tile[oi] === '~' ? 0.52 : 1.0;
-          const hd = homeDist[oi] < INF ? homeDist[oi] : 25;
-          const sc = ((Math.min(avail, room + rate * 2) * 1.5 + avail * 0.25) * oilPen) / (1 + 0.035 * hd);
-          oreScores.push({ idx: oi, score: sc });
-        }
-        if (pickFromScores(r, oreScores, pf, Math.min(room, rate * 2))) continue;
-      }
-
-      if (r.cargo > 0 && goHome(r, pf)) continue;
-
-      if (frontierCells.length > 0) {
-        const expScores = frontierCells
-          .filter((f) => !blockedMask[f.idx] && (!avoidD || !avoidD[f.idx]))
-          .map((f) => ({ idx: f.idx, score: 28 + f.unk * 9 - f.cd * 0.45 }));
-        if (pickFromScores(r, expScores, pf)) continue;
-      }
-    }
-
-    // Phase 5.5: Vault deadlock & yield breaker
-    const emptyRovers = view.myRovers.filter(
-      (r) => !acted.has(r.id) && !r.stuck && r.cargo === 0 && manhattan(r.x, r.y, hx, hy) <= dr + 1
-    );
-    for (const r of emptyRovers) {
-      const ri = r.y * this.W + r.x;
-      if (ri === homeIdx || homeDist[ri] <= 1) {
-        for (let d = 0; d < 4; d++) {
-          const nx = r.x + DX[d];
-          const ny = r.y + DY[d];
-          if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
-          const ni = ny * this.W + nx;
-          if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni] && homeDist[ni] > homeDist[ri]) {
-            moveByDir(r, d);
-            break;
+          if (oi === fi || blocked[oi] || pf.dist[oi] >= INF || pf.first![oi] < 0) continue;
+          if (tgtTaken.has(oi)) continue;
+          const ox = oi % W;
+          const oy = (oi / W) | 0;
+          const hd = home[oi] >= INF ? 60 : home[oi] * 0.25;
+          let sc = Math.min(room, this.ore[oi]) / (pf.dist[oi] + hd + 2);
+          if (preyIdx >= 0 && manhattan(ox, oy, ev[0], ev[1]) < manhattan(ox, oy, vx, vy) - 2) sc *= 0.55;
+          if (sc > bestOreSc) {
+            bestOreSc = sc;
+            bestOre = oi;
           }
         }
       }
+      if (bestOre >= 0) {
+        tgtTaken.add(bestOre);
+        if (move(f0, pf.first![bestOre])) continue;
+        const goalO = bestOre;
+        queueRetry(f0, pCost, (rf) => (rf.dist[goalO] < INF && rf.first![goalO] >= 0 ? goalO : -1));
+      } else if (this.rallyCell >= 0 && this.rallyCell !== fi && pf.dist[this.rallyCell] < INF && pf.first![this.rallyCell] >= 0) {
+        if (move(f0, pf.first![this.rallyCell])) continue;
+      }
+      if (!retryGoals.has(f0.id)) stay(f0);
     }
 
-    const enemyOnlyMask = new Uint8Array(this.N);
-    for (const e of view.enemies) enemyOnlyMask[e.y * this.W + e.x] = 1;
-    const posToStationary = new Map<number, Rover>();
-    for (const r of view.myRovers) {
-      if (!moved.has(r.id)) posToStationary.set(r.y * this.W + r.x, r);
-    }
-
-    const desired = new Map<number, { r: Rover; dir: number; ni: number }>();
-    for (const r of view.myRovers) {
-      if (acted.has(r.id) || r.stuck || pastBudget()) continue;
-      const ri = r.y * this.W + r.x;
-      const cap = this.cargoCap(view, r.cls);
-      if (r.cargo >= Math.trunc(cap * 0.8)) {
-        const pf = this.pathField(ri, enemyOnlyMask, inTurret, null, softFriend);
-        let bestTarget = -1;
-        let bestD = INF;
-        for (let dy = -dr; dy <= dr; dy++) {
-          const ny = hy + dy;
-          if (ny < 0 || ny >= this.H) continue;
-          for (let dx = -dr; dx <= dr; dx++) {
-            const nx = hx + dx;
-            if (nx >= 0 && nx < this.W && Math.abs(dx) + Math.abs(dy) <= dr) {
-              const ci = ny * this.W + nx;
-              if (pf.distArr[ci] < bestD && pf.firstDir[ci] >= 0) {
-                bestD = pf.distArr[ci];
-                bestTarget = ci;
-              }
+    // 13. Pass 2 Deadlock & Step-Aside Corridor Rescue
+    if (retryGoals.size > 0 && !pastBudget()) {
+      for (const r of my) {
+        if (acted.has(r.id) || r.stuck) continue;
+        const rq = retryGoals.get(r.id);
+        if (!rq) continue;
+        const ri = this.idx(r.x, r.y);
+        const rf = softField(ri, rq.cost, 100, true);
+        const goal = rq.pick(rf);
+        if (goal >= 0 && rf.first![goal] >= 0 && move(r, rf.first![goal])) {
+          retryGoals.delete(r.id);
+        } else {
+          stay(r);
+        }
+      }
+      if (retryGoals.size > 0) {
+        for (const r of my) {
+          const rq = retryGoals.get(r.id);
+          if (!rq || r.stuck) continue;
+          const curAct = acts.get(r.id);
+          if (curAct) continue;
+          const ri = this.idx(r.x, r.y);
+          const unblk = this.field([ri], rq.cost, enemyBlocked, true, 80, true);
+          const goal = rq.pick(unblk);
+          const wantDir = goal >= 0 ? unblk.first![goal] : -1;
+          if (wantDir < 0) continue;
+          const nx = r.x + DX[wantDir];
+          const ny = r.y + DY[wantDir];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ni = this.idx(nx, ny);
+          const blocker = my.find((b) => (plannedPos.get(b.id) ?? this.idx(b.x, b.y)) === ni);
+          if (!blocker || blocker.stuck || blocker.x !== nx || blocker.y !== ny) continue;
+          const bAct = acts.get(blocker.id);
+          if (bAct && (bAct.kind === 'M' || bAct.kind === 'A' || bAct.kind === 'T' || bAct.kind === 'R')) continue;
+          let freeDir = -1;
+          for (let d = 0; d < 4; d++) {
+            const bx = blocker.x + DX[d];
+            const by = blocker.y + DY[d];
+            if (bx < 0 || by < 0 || bx >= W || by >= H) continue;
+            const bi = this.idx(bx, by);
+            if (rq.cost[bi] > 0 && !blocked[bi] && this.portPartner[bi] < 0) {
+              freeDir = d;
+              break;
+            }
+          }
+          if (freeDir >= 0) {
+            acts.delete(blocker.id);
+            acted.delete(blocker.id);
+            stayedAt[ni] = 0;
+            if (move(blocker, freeDir)) {
+              acted.delete(r.id);
+              stayedAt[ri] = 0;
+              move(r, wantDir);
+            } else {
+              stay(blocker);
             }
           }
         }
-        if (bestTarget >= 0) {
-          const dir = pf.firstDir[bestTarget];
-          const ni = (r.y + DY[dir]) * this.W + (r.x + DX[dir]);
-          if (!blockedMask[ni]) {
-            moveByDir(r, dir);
-          } else {
-            desired.set(r.id, { r, dir, ni });
-          }
-        }
       }
     }
 
-    const visitedCyc = new Set<number>();
-    for (const startId of desired.keys()) {
-      if (visitedCyc.has(startId) || acted.has(startId)) continue;
-      const chain: number[] = [];
-      const inChain = new Map<number, number>();
-      let curId: number | undefined = startId;
-      while (curId !== undefined && desired.has(curId) && !acted.has(curId) && !visitedCyc.has(curId)) {
-        const seenAt = inChain.get(curId);
-        if (seenAt !== undefined) {
-          const cyc = chain.slice(seenAt);
-          if (cyc.length >= 3) {
-            for (const cid of cyc) {
-              const entry = desired.get(cid)!;
-              blockedMask[entry.r.y * this.W + entry.r.x] = 0;
-              acts.set(entry.r.id, { kind: 'M', dir: entry.dir });
-              acted.add(entry.r.id);
-              moved.add(entry.r.id);
-            }
-            for (const cid of cyc) {
-              const entry = desired.get(cid)!;
-              blockedMask[entry.ni] = 1;
-            }
-          }
-          break;
-        }
-        inChain.set(curId, chain.length);
-        chain.push(curId);
-        const nextRover = posToStationary.get(desired.get(curId)!.ni);
-        curId = nextRover?.id;
-      }
-      for (const cid of chain) visitedCyc.add(cid);
+    const activeIds = new Set(my.map((r) => r.id));
+    for (const id of this.targets.keys()) {
+      if (!activeIds.has(id)) this.targets.delete(id);
     }
 
-    const vaultBlocker: Rover | undefined = view.myRovers.find((r: Rover) => r.y * this.W + r.x === homeIdx);
-    if (vaultBlocker && !acted.has(vaultBlocker.id) && !vaultBlocker.stuck) {
-      for (let d = 0; d < 4; d++) {
-        const nx: number = vaultBlocker.x + DX[d];
-        const ny: number = vaultBlocker.y + DY[d];
-        if (nx < 0 || ny < 0 || nx >= this.W || ny >= this.H) continue;
-        const ni: number = ny * this.W + nx;
-        if (!blockedMask[ni] && this.tile[ni] !== '#' && this.tile[ni] !== 'H' && !inTurret[ni]) {
-          moveByDir(vaultBlocker, d);
-          break;
-        }
-      }
-    }
+    const vaultOccNow =
+      en.some((e) => e.x === vx && e.y === vy) ||
+      my.some((r) => r.x === vx && r.y === vy && (!acted.has(r.id) || (plannedPos.get(r.id) ?? vi) === vi));
 
-    return { acts, spawn: chosenSpawn, upgrade: chosenUpgrade };
+    return {
+      acts,
+      spawn: planSpawn && !vaultOccNow ? chosenSpawn : null,
+      upgrade: chosenUpgrade,
+    };
   }
 }

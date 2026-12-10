@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -19,7 +20,14 @@ import { ScoreTrajectory } from './components/ScoreTrajectory';
 import { TournamentMapsView } from './components/TournamentMapsView';
 import { BOT_PROFILES, createBotController } from './game/bots';
 import { MatchSession } from './game/engine';
-import { TOURNAMENT_MAPS, createDefaultConfig } from './game/maps';
+import {
+  ALL_MAPS,
+  ARCHETYPE_LABELS,
+  EXTENDED_1V1_MAPS,
+  SYMMETRY_LABELS,
+  TOURNAMENT_MAPS,
+  buildConfigForSpec,
+} from './game/maps';
 import { BotProfileId, MatchReplay, TurnEvent, UPGRADE_NAMES } from './game/types';
 
 type WorkspaceTab = 'arena' | 'maps' | 'all_battles' | 'bot';
@@ -74,20 +82,21 @@ export default function App() {
   const [turns4p, setTurns4p] = useState<number>(300);
   const [turns4pInput, setTurns4pInput] = useState<string>('300');
   const [botSelections, setBotSelections] = useState<BotProfileId[]>([
-    'legend',
+    'legend_3',
     'conquest_heuristic',
     'starter_python_plus',
     'starter_cpp',
   ]);
+  const [arenaSwapped2p, setArenaSwapped2p] = useState(false);
   const [runNonce, setRunNonce] = useState(0);
 
   // Simulation & replay state
   const sessionRef = useRef<MatchSession | null>(null);
   const [replay, setReplay] = useState<MatchReplay>(() => {
-    const spec = TOURNAMENT_MAPS[0];
-    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    const spec = ALL_MAPS[0];
+    const cfg = buildConfigForSpec(spec);
     const session = new MatchSession(spec.id, cfg, spec.seed, [
-      createBotController('legend'),
+      createBotController('legend_3'),
       createBotController('conquest_heuristic'),
     ]);
     sessionRef.current = session;
@@ -115,8 +124,17 @@ export default function App() {
   });
 
   const activeMapSpec = useMemo(
-    () => TOURNAMENT_MAPS.find((m) => m.id === selectedMapId) ?? TOURNAMENT_MAPS[0],
+    () => ALL_MAPS.find((m) => m.id === selectedMapId) ?? ALL_MAPS[0],
     [selectedMapId]
+  );
+
+  const symmetric1v1Maps = useMemo(
+    () => EXTENDED_1V1_MAPS.filter((m) => m.category === 'symmetric'),
+    []
+  );
+  const asymmetric1v1Maps = useMemo(
+    () => EXTENDED_1V1_MAPS.filter((m) => m.category === 'asymmetric'),
+    []
   );
 
   const effectiveSeed = useCustomSeed ? customSeed : activeMapSpec.seed;
@@ -129,19 +147,18 @@ export default function App() {
         : { ...layers, perspective: effectivePerspective },
     [layers, effectivePerspective]
   );
-
   const [sessionToken, setSessionToken] = useState(0);
 
   // Initialize a fresh Arena simulation session whenever setup changes
   useEffect(() => {
-    const cfg = createDefaultConfig({
-      width: activeMapSpec.width,
-      height: activeMapSpec.height,
+    const cfg = buildConfigForSpec(activeMapSpec, {
       max_turns: effectiveMaxTurns,
     });
-    const bots = Array.from({ length: playerCount }, (_, i) =>
-      createBotController(botSelections[i] ?? 'conquest_heuristic')
-    );
+    const effectiveSwap = playerCount === 2 && arenaSwapped2p;
+    const bots = Array.from({ length: playerCount }, (_, i) => {
+      const idx = effectiveSwap ? 1 - i : i;
+      return createBotController(botSelections[idx] ?? 'conquest_heuristic');
+    });
     const session = new MatchSession(activeMapSpec.id, cfg, effectiveSeed, bots);
     sessionRef.current = session;
 
@@ -152,7 +169,7 @@ export default function App() {
     setReplay(session.toReplay());
     setSimProgress({ computed: 0, total: cfg.max_turns, done: false });
     setSessionToken((n) => n + 1);
-  }, [activeMapSpec, effectiveSeed, playerCount, effectiveMaxTurns, botSelections, runNonce]);
+  }, [activeMapSpec, effectiveSeed, playerCount, effectiveMaxTurns, botSelections, arenaSwapped2p, runNonce]);
 
   // Incrementally advance the Arena session in ~12ms slices while Arena tab is active
   useEffect(() => {
@@ -178,7 +195,6 @@ export default function App() {
     };
 
     timerId = window.setTimeout(pump, 16);
-
     return () => {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
@@ -245,9 +261,10 @@ export default function App() {
     return buildTileInspection(replay.initialMap, currentSnapshot, effectivePerspective, active[0], active[1]);
   }, [hoverCoords, selectedCoords, replay.initialMap, currentSnapshot, effectivePerspective]);
 
-  const handleSelectMapFromTable = useCallback((mapId: string) => {
-    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId);
+  const handleSelectMapFromTable = useCallback((mapId: string, swapped = false) => {
+    const spec = ALL_MAPS.find((m) => m.id === mapId);
     setSelectedMapId(mapId);
+    setArenaSwapped2p(Boolean(swapped));
     setUseCustomSeed(false);
     if (spec) setCustomSeed(spec.seed);
     setActiveTab('arena');
@@ -268,8 +285,19 @@ export default function App() {
     });
   }, []);
 
+  const handleSwapBots2p = useCallback(() => {
+    setBotSelections((prev) => {
+      const next = [...prev];
+      const tmp = next[0];
+      next[0] = next[1];
+      next[1] = tmp;
+      return next;
+    });
+  }, []);
+
   const handlePlayerCountChange = useCallback((cnt: 2 | 4) => {
     setPlayerCount(cnt);
+    if (cnt === 4) setArenaSwapped2p(false);
     setLayers((prev) => (prev.perspective >= cnt ? { ...prev, perspective: -1 } : prev));
   }, []);
 
@@ -305,7 +333,7 @@ export default function App() {
           {(
             [
               { id: 'arena', label: 'Arena' },
-              { id: 'maps', label: 'Maps (20)' },
+              { id: 'maps', label: `Maps (${ALL_MAPS.length})` },
               { id: 'all_battles', label: 'All Battles' },
               { id: 'bot', label: 'Python Bot' },
             ] as const
@@ -357,6 +385,7 @@ export default function App() {
           onPlayerCountChange={handlePlayerCountChange}
           onTurns4pChange={handleTurns4pChange}
           onBotChange={handleBotChange}
+          onSwapBots2p={handleSwapBots2p}
           onWatchMap={handleSelectMapFromTable}
         />
       )}
@@ -372,7 +401,7 @@ export default function App() {
                 htmlFor="map-select"
                 className="block text-xs font-semibold text-slate-300 tracking-wide mb-1.5"
               >
-                Tournament Map
+                Arena Map ({ALL_MAPS.length})
               </label>
               <select
                 id="map-select"
@@ -381,17 +410,46 @@ export default function App() {
                   const id = e.target.value;
                   setSelectedMapId(id);
                   setUseCustomSeed(false);
-                  const found = TOURNAMENT_MAPS.find((m) => m.id === id);
+                  const found = ALL_MAPS.find((m) => m.id === id);
                   if (found) setCustomSeed(found.seed);
                 }}
                 className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
               >
-                {TOURNAMENT_MAPS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id} ({m.width}×{m.height}, s{m.seed})
-                  </option>
-                ))}
+                <optgroup label={`Official Tournament (${TOURNAMENT_MAPS.length})`}>
+                  {TOURNAMENT_MAPS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} ({m.width}×{m.height}, s{m.seed})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={`Symmetric 1v1 (${symmetric1v1Maps.length})`}>
+                  {symmetric1v1Maps.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} · {m.name} ({m.width}×{m.height})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={`Asymmetric 1v1 (${asymmetric1v1Maps.length})`}>
+                  {asymmetric1v1Maps.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} · {m.name} ({m.width}×{m.height})
+                    </option>
+                  ))}
+                </optgroup>
               </select>
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
+                <span className="text-slate-300 truncate">
+                  {ARCHETYPE_LABELS[activeMapSpec.archetype ?? 'tournament']}
+                </span>
+                <span
+                  className={
+                    activeMapSpec.symmetry === 'asymmetric' ? 'text-amber-400' : 'text-sky-400'
+                  }
+                >
+                  {SYMMETRY_LABELS[activeMapSpec.symmetry ?? 'rotational']}
+                </span>
+              </div>
 
               <div className="mt-2.5 pt-2.5 border-t border-[#1a2232] grid grid-cols-2 gap-y-2 gap-x-3 text-xs font-mono tabular-nums">
                 <div>
@@ -423,10 +481,7 @@ export default function App() {
                     <button
                       key={cnt}
                       type="button"
-                      onClick={() => {
-                        setPlayerCount(cnt);
-                        setLayers((prev) => (prev.perspective >= cnt ? { ...prev, perspective: -1 } : prev));
-                      }}
+                      onClick={() => handlePlayerCountChange(cnt)}
                       className={`px-2.5 py-0.5 text-xs font-mono font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
                         playerCount === cnt
                           ? 'bg-sky-500 text-slate-950 font-semibold'
@@ -440,32 +495,57 @@ export default function App() {
               </div>
 
               <div className="space-y-2.5 mt-2">
-                {Array.from({ length: playerCount }).map((_, idx) => (
-                  <div key={idx}>
-                    <label
-                      htmlFor={`bot-p${idx}`}
-                      className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-1"
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
-                        style={{ backgroundColor: TEAM_COLORS[idx].fill }}
-                      />
-                      <span>Player {idx}</span>
-                    </label>
-                    <select
-                      id={`bot-p${idx}`}
-                      value={botSelections[idx]}
-                      onChange={(e) => handleBotChange(idx, e.target.value as BotProfileId)}
-                      className="w-full px-2 py-1.5 text-xs bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
-                    >
-                      {BOT_PROFILES.map((bp) => (
-                        <option key={bp.id} value={bp.id}>
-                          {bp.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
+                {Array.from({ length: playerCount }).map((_, idx) => {
+                  const spawnVault = playerCount === 2 && arenaSwapped2p ? 1 - idx : idx;
+                  return (
+                    <div key={idx}>
+                      <label
+                        htmlFor={`bot-p${idx}`}
+                        className="flex items-center justify-between gap-1.5 text-xs font-medium text-slate-300 mb-1"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
+                            style={{ backgroundColor: TEAM_COLORS[spawnVault].fill }}
+                          />
+                          <span>Player {idx}</span>
+                        </span>
+                        {playerCount === 2 && arenaSwapped2p && (
+                          <span className="text-[10px] font-mono text-amber-400">
+                            Vault {spawnVault}
+                          </span>
+                        )}
+                      </label>
+                      <select
+                        id={`bot-p${idx}`}
+                        value={botSelections[idx]}
+                        onChange={(e) => handleBotChange(idx, e.target.value as BotProfileId)}
+                        className="w-full px-2 py-1.5 text-xs bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
+                      >
+                        {BOT_PROFILES.map((bp) => (
+                          <option key={bp.id} value={bp.id}>
+                            {bp.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+
+                {playerCount === 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setArenaSwapped2p((s) => !s)}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap transition-colors ${
+                      arenaSwapped2p
+                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                        : 'border-[#263248] bg-[#0b0f17] text-slate-300 hover:border-sky-500 hover:text-sky-300'
+                    }`}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>{arenaSwapped2p ? 'Swapped (P0@S1 / P1@S0)' : 'Swap P0 ↔ P1 Spawns'}</span>
+                  </button>
+                )}
               </div>
 
               {playerCount === 4 && (

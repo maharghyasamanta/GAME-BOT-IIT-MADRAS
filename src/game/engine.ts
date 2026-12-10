@@ -200,11 +200,39 @@ export class GameEngine {
       });
     }
 
+    const sym = cfg.symmetry ?? 'rotational';
     const [v0x, v0y] = this.sites[0];
+    const occupied = new Set<number>();
+    const findOpenNearSite = (sx: number, sy: number): [number, number] => {
+      for (const [dx, dy] of START_OFFSETS) {
+        const tx = sx + dx;
+        const ty = sy + dy;
+        if (this.inb(tx, ty) && !this.rock[this.idx(tx, ty)] && !occupied.has(this.idx(tx, ty))) {
+          return [tx, ty];
+        }
+      }
+      return [sx, sy];
+    };
+
     for (let p = 0; p < this.P; p++) {
+      const [spx, spy] = this.sites[p] ?? this.sites[0];
       for (let k = 0; k < cfg.start_rovers; k++) {
-        const [ox, oy] = START_OFFSETS[k];
-        const [x, y] = getOrbit(v0x + ox, v0y + oy, this.W, this.H, this.P)[p];
+        const [ox, oy] = START_OFFSETS[k % START_OFFSETS.length];
+        let x: number;
+        let y: number;
+        if (sym === 'asymmetric') {
+          [x, y] = findOpenNearSite(spx, spy);
+        } else {
+          const orb = getOrbit(v0x + ox, v0y + oy, this.W, this.H, this.P, sym);
+          const orbIdx = this.P === 2 && sym === 'quad' && p === 1 ? 2 : p;
+          const pt = orb[orbIdx];
+          if (pt && this.inb(pt[0], pt[1]) && !this.rock[this.idx(pt[0], pt[1])] && !occupied.has(this.idx(pt[0], pt[1]))) {
+            [x, y] = pt;
+          } else {
+            [x, y] = findOpenNearSite(spx, spy);
+          }
+        }
+        occupied.add(this.idx(x, y));
         this.rovers.push({
           id: this.nextId++,
           owner: p,
@@ -613,6 +641,7 @@ export class GameEngine {
         r.cargo = 0;
       }
     }
+
     for (const r of this.rovers) {
       for (let q = 0; q < this.P; q++) {
         if (q === r.owner) continue;
