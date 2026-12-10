@@ -1,19 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3,
   ChevronLeft,
   ChevronRight,
-  Code2,
   Eye,
   Grid3X3,
   Layers,
-  Map as MapIcon,
   Pause,
   Play,
   RotateCcw,
   SkipBack,
   SkipForward,
-  Swords,
   Trophy,
 } from 'lucide-react';
 import { AllMapsBattlesView } from './components/AllMapsBattlesView';
@@ -39,31 +35,31 @@ const UPGRADE_ABBR: Record<string, string> = {
 function formatEvent(ev: TurnEvent): { label: string; detail: string; tone: string } {
   switch (ev.type) {
     case 'dep':
-      return { label: 'DEPOSIT', detail: `P${ev.owner} R#${ev.roverId} banked +${ev.amount}`, tone: 'text-emerald-700' };
+      return { label: 'DEPOSIT', detail: `P${ev.owner} R#${ev.roverId} banked +${ev.amount}`, tone: 'text-emerald-400' };
     case 'atk':
-      return { label: 'ATTACK', detail: `P${ev.owner} R#${ev.roverId} hit R#${ev.targetId}`, tone: 'text-rose-700' };
+      return { label: 'ATTACK', detail: `P${ev.owner} R#${ev.roverId} hit R#${ev.targetId}`, tone: 'text-rose-400' };
     case 'die':
-      return { label: 'DESTROYED', detail: `R#${ev.roverId} lost (${ev.cause})`, tone: 'text-rose-700' };
+      return { label: 'DESTROYED', detail: `R#${ev.roverId} lost (${ev.cause})`, tone: 'text-rose-400' };
     case 'haz':
-      return { label: 'MINE', detail: `R#${ev.roverId} detonated mine at (${ev.x}, ${ev.y})`, tone: 'text-amber-700' };
+      return { label: 'MINE', detail: `R#${ev.roverId} detonated mine at (${ev.x}, ${ev.y})`, tone: 'text-amber-400' };
     case 'up':
-      return { label: 'UPGRADE', detail: `P${ev.player} ${ev.upgrade} Lv.${ev.level}`, tone: 'text-sky-700' };
+      return { label: 'UPGRADE', detail: `P${ev.player} ${ev.upgrade} Lv.${ev.level}`, tone: 'text-sky-400' };
     case 'spawn':
-      return { label: 'SPAWN', detail: `P${ev.owner} built ${ev.cls} R#${ev.roverId}`, tone: 'text-slate-700' };
+      return { label: 'SPAWN', detail: `P${ev.owner} built ${ev.cls} R#${ev.roverId}`, tone: 'text-slate-300' };
     case 'warp':
-      return { label: 'PORTAL', detail: `R#${ev.roverId} warped`, tone: 'text-purple-700' };
+      return { label: 'PORTAL', detail: `R#${ev.roverId} warped`, tone: 'text-purple-400' };
     case 'raid':
-      return { label: 'RAID', detail: `R#${ev.roverId} stole ${ev.amount} from P${ev.fromPlayer}`, tone: 'text-amber-700' };
+      return { label: 'RAID', detail: `R#${ev.roverId} stole ${ev.amount} from P${ev.fromPlayer}`, tone: 'text-amber-400' };
     case 'scan':
-      return { label: 'SCAN', detail: `P${ev.player} R#${ev.roverId} scanned mines`, tone: 'text-sky-700' };
+      return { label: 'SCAN', detail: `P${ev.player} R#${ev.roverId} scanned mines`, tone: 'text-sky-400' };
     case 'xfer':
-      return { label: 'TRANSFER', detail: `R#${ev.roverId} -> R#${ev.targetId} (${ev.amount})`, tone: 'text-slate-600' };
+      return { label: 'TRANSFER', detail: `R#${ev.roverId} -> R#${ev.targetId} (${ev.amount})`, tone: 'text-slate-300' };
     case 'turret':
-      return { label: 'TURRET', detail: `Vault P${ev.vaultOwner} shot R#${ev.roverId}`, tone: 'text-rose-600' };
+      return { label: 'TURRET', detail: `Vault P${ev.vaultOwner} shot R#${ev.roverId}`, tone: 'text-rose-400' };
     case 'pick':
-      return { label: 'PICKUP', detail: `R#${ev.roverId} collected +${ev.amount} coins`, tone: 'text-amber-700' };
+      return { label: 'PICKUP', detail: `R#${ev.roverId} collected +${ev.amount} coins`, tone: 'text-amber-300' };
     case 'elim':
-      return { label: 'ELIMINATED', detail: `P${ev.player} (${ev.reason})`, tone: 'text-rose-800' };
+      return { label: 'ELIMINATED', detail: `P${ev.player} (${ev.reason})`, tone: 'text-rose-400' };
   }
 }
 
@@ -192,6 +188,7 @@ export default function App() {
   const maxComputedIdx = Math.max(0, replay.turns.length - 1);
   const clampedTurnIdx = Math.min(turnIdx, maxComputedIdx);
   const currentSnapshot = replay.turns[clampedTurnIdx] ?? replay.turns[0];
+  const prevSnapshot = clampedTurnIdx > 0 ? replay.turns[clampedTurnIdx - 1] : null;
 
   const turnIdxRef = useRef(clampedTurnIdx);
   const maxComputedRef = useRef(maxComputedIdx);
@@ -200,7 +197,7 @@ export default function App() {
   maxComputedRef.current = maxComputedIdx;
   simDoneRef.current = simProgress.done;
 
-  // Playback timer (pure state updates outside updater functions)
+  // Playback timer
   useEffect(() => {
     if (!isPlaying) return;
     const intervalMs = speed === 1 ? 220 : speed === 4 ? 70 : 28;
@@ -215,6 +212,32 @@ export default function App() {
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [isPlaying, speed]);
+
+  // Keyboard shortcuts for playback in Arena view (Space to toggle play, Left/Right to step turns)
+  useEffect(() => {
+    if (activeTab !== 'arena') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!isPlaying && turnIdxRef.current >= maxComputedRef.current && simDoneRef.current) {
+          setTurnIdx(0);
+        }
+        setIsPlaying((p) => !p);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setTurnIdx((t) => Math.max(0, t - 1));
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setTurnIdx((t) => Math.min(maxComputedRef.current, t + 1));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, isPlaying]);
 
   const inspectedTile = useMemo(() => {
     const active = hoverCoords ?? selectedCoords;
@@ -231,6 +254,9 @@ export default function App() {
   }, []);
 
   const handleRerun = () => {
+    if (activeTab !== 'arena') {
+      setActiveTab('arena');
+    }
     setRunNonce((n) => n + 1);
   };
 
@@ -256,83 +282,62 @@ export default function App() {
   const playerNames = replay.finalPlayers.map((p) => p.name);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Application Bar */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2 md:py-0 md:h-14 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-7 h-7 rounded bg-slate-900 text-amber-400 flex items-center justify-center font-mono font-bold text-xs">
-            CC
-          </div>
-          <h1 className="font-display font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
-            Code Conquest Studio
-          </h1>
-        </div>
+    <div className="min-h-screen flex flex-col bg-[#090d14] text-slate-100">
+      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      <header className="bg-[#0d121d] border-b border-[#1e2738] px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8 shrink-0">
+        {/* Zone 1: Single wordmark */}
+        <a
+          href="#arena"
+          onClick={(e) => {
+            e.preventDefault();
+            setActiveTab('arena');
+          }}
+          className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-100 whitespace-nowrap shrink-0"
+        >
+          Code Conquest Studio
+        </a>
 
+        {/* Zone 2: 4 concise single-line text navigation links */}
         <nav
-          className="order-3 md:order-2 w-full md:w-auto flex items-center gap-1 overflow-x-auto pb-0.5 md:pb-0"
+          className="flex items-center gap-4 sm:gap-6 overflow-x-auto text-sm font-medium"
           aria-label="Workspace sections"
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab('arena')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'arena'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Swords className="w-4 h-4" />
-            <span>Arena</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('maps')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'maps'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <MapIcon className="w-4 h-4" />
-            <span>Maps (20)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('all_battles')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'all_battles'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4" />
-            <span>All Battles</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('bot')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'bot'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Code2 className="w-4 h-4" />
-            <span>Python Bot</span>
-          </button>
+          {(
+            [
+              { id: 'arena', label: 'Arena' },
+              { id: 'maps', label: 'Maps (20)' },
+              { id: 'all_battles', label: 'All Battles' },
+              { id: 'bot', label: 'Python Bot' },
+            ] as const
+          ).map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  isActive
+                    ? 'border-sky-400 text-slate-100 font-semibold'
+                    : 'border-transparent text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="order-2 md:order-3 flex items-center gap-2 shrink-0">
-          {activeTab === 'arena' && (
-            <button
-              type="button"
-              onClick={handleRerun}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-sky-600 text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Match</span>
-            </button>
-          )}
+        {/* Zone 3: 1 primary action */}
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={handleRerun}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Match</span>
+          </button>
         </div>
       </header>
 
@@ -361,11 +366,11 @@ export default function App() {
       {activeTab === 'arena' && (
         <main className="flex-1 max-w-[1480px] w-full mx-auto px-4 sm:px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left Configuration & Layers Rail */}
-          <aside className="order-3 lg:order-1 lg:col-span-3 xl:col-span-2 bg-white border border-slate-200 rounded-md p-3.5 space-y-4">
+          <aside className="order-3 lg:order-1 lg:col-span-3 xl:col-span-2 bg-[#111622] border border-[#1e2738] rounded-xl p-4 space-y-4">
             <div>
               <label
                 htmlFor="map-select"
-                className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-semibold text-slate-300 tracking-wide mb-1.5"
               >
                 Tournament Map
               </label>
@@ -379,7 +384,7 @@ export default function App() {
                   const found = TOURNAMENT_MAPS.find((m) => m.id === id);
                   if (found) setCustomSeed(found.seed);
                 }}
-                className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
+                className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
               >
                 {TOURNAMENT_MAPS.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -387,32 +392,33 @@ export default function App() {
                   </option>
                 ))}
               </select>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] font-mono tabular-nums">
-                <div className="bg-slate-50 border border-slate-100 rounded px-2 py-1">
-                  <div className="text-[10px] text-slate-400 uppercase">Ore</div>
-                  <div className="font-semibold text-slate-900">{replay.initialMap.totalOre.toLocaleString()}</div>
+
+              <div className="mt-2.5 pt-2.5 border-t border-[#1a2232] grid grid-cols-2 gap-y-2 gap-x-3 text-xs font-mono tabular-nums">
+                <div>
+                  <div className="text-[11px] text-slate-500">Ore</div>
+                  <div className="font-semibold text-amber-400">{replay.initialMap.totalOre.toLocaleString()}</div>
                 </div>
-                <div className="bg-slate-50 border border-slate-100 rounded px-2 py-1">
-                  <div className="text-[10px] text-slate-400 uppercase">Rock</div>
-                  <div className="font-semibold text-slate-900">{replay.initialMap.rockPct}%</div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Rock</div>
+                  <div className="font-semibold text-slate-200">{replay.initialMap.rockPct}%</div>
                 </div>
-                <div className="bg-slate-50 border border-slate-100 rounded px-2 py-1">
-                  <div className="text-[10px] text-slate-400 uppercase">Mines</div>
-                  <div className="font-semibold text-slate-900">{replay.initialMap.mineCount}</div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Mines</div>
+                  <div className="font-semibold text-rose-400">{replay.initialMap.mineCount}</div>
                 </div>
-                <div className="bg-slate-50 border border-slate-100 rounded px-2 py-1">
-                  <div className="text-[10px] text-slate-400 uppercase">Oil</div>
-                  <div className="font-semibold text-slate-900">{replay.initialMap.oilCount}</div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Oil</div>
+                  <div className="font-semibold text-emerald-400">{replay.initialMap.oilCount}</div>
                 </div>
               </div>
             </div>
 
-            <div className="border-t border-slate-100 pt-3">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+            <div className="border-t border-[#1e2738] pt-3.5">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold text-slate-300 tracking-wide">
                   Players
                 </span>
-                <div className="inline-flex rounded border border-slate-200 overflow-hidden">
+                <div className="inline-flex rounded-lg border border-[#263248] bg-[#0b0f17] p-0.5">
                   {([2, 4] as const).map((cnt) => (
                     <button
                       key={cnt}
@@ -421,10 +427,10 @@ export default function App() {
                         setPlayerCount(cnt);
                         setLayers((prev) => (prev.perspective >= cnt ? { ...prev, perspective: -1 } : prev));
                       }}
-                      className={`px-2 py-0.5 text-xs font-mono font-medium whitespace-nowrap shrink-0 ${
+                      className={`px-2.5 py-0.5 text-xs font-mono font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
                         playerCount === cnt
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'bg-sky-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       {cnt}P
@@ -433,12 +439,12 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="space-y-2 mt-2">
+              <div className="space-y-2.5 mt-2">
                 {Array.from({ length: playerCount }).map((_, idx) => (
                   <div key={idx}>
                     <label
                       htmlFor={`bot-p${idx}`}
-                      className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                      className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-1"
                     >
                       <span
                         className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
@@ -450,7 +456,7 @@ export default function App() {
                       id={`bot-p${idx}`}
                       value={botSelections[idx]}
                       onChange={(e) => handleBotChange(idx, e.target.value as BotProfileId)}
-                      className="w-full px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
+                      className="w-full px-2 py-1.5 text-xs bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
                     >
                       {BOT_PROFILES.map((bp) => (
                         <option key={bp.id} value={bp.id}>
@@ -463,11 +469,11 @@ export default function App() {
               </div>
 
               {playerCount === 4 && (
-                <div className="mt-3 pt-2.5 border-t border-slate-100">
+                <div className="mt-3 pt-3 border-t border-[#1a2232]">
                   <div className="flex items-center justify-between mb-1.5">
                     <label
                       htmlFor="turns-4p-input"
-                      className="text-xs font-medium text-slate-700"
+                      className="text-xs font-medium text-slate-300"
                     >
                       Turns (4P)
                     </label>
@@ -494,7 +500,7 @@ export default function App() {
                         }
                       }}
                       aria-label="4P max turns"
-                      className="w-20 px-2 py-0.5 text-right text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500 tabular-nums"
+                      className="w-20 px-2 py-0.5 text-right text-xs font-mono bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-md focus:outline-none focus:border-sky-500 tabular-nums"
                     />
                   </div>
                   <div className="grid grid-cols-4 gap-1">
@@ -506,10 +512,10 @@ export default function App() {
                           setTurns4p(t);
                           setTurns4pInput(String(t));
                         }}
-                        className={`py-1 text-[11px] font-mono rounded border whitespace-nowrap ${
+                        className={`py-1 text-[11px] font-mono rounded-md border whitespace-nowrap transition-colors ${
                           turns4p === t
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
+                            : 'bg-[#0b0f17] text-slate-400 border-[#263248] hover:text-slate-200'
                         }`}
                       >
                         {t}
@@ -520,14 +526,14 @@ export default function App() {
               )}
             </div>
 
-            <div className="border-t border-slate-100 pt-3">
-              <label className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1.5">
+            <div className="border-t border-[#1e2738] pt-3.5">
+              <label className="flex items-center justify-between text-xs font-medium text-slate-300 mb-1.5 cursor-pointer">
                 <span>Custom Seed</span>
                 <input
                   type="checkbox"
                   checked={useCustomSeed}
                   onChange={(e) => setUseCustomSeed(e.target.checked)}
-                  className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  className="rounded border-[#263248] bg-[#0b0f17] text-sky-500 focus:ring-sky-500"
                 />
               </label>
               {useCustomSeed && (
@@ -538,21 +544,21 @@ export default function App() {
                   value={customSeed}
                   onChange={(e) => setCustomSeed(Math.max(1, Number(e.target.value) || 1))}
                   aria-label="Custom map seed"
-                  className="w-full px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
+                  className="w-full px-2.5 py-1 text-xs font-mono bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
                 />
               )}
             </div>
 
-            <div className="border-t border-slate-100 pt-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                <Eye className="w-3.5 h-3.5 text-slate-500" />
+            <div className="border-t border-[#1e2738] pt-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 tracking-wide mb-2">
+                <Eye className="w-3.5 h-3.5 text-slate-400" />
                 <span>Perspective</span>
               </div>
               <select
                 aria-label="Fog of war perspective"
                 value={effectivePerspective}
                 onChange={(e) => setLayers((prev) => ({ ...prev, perspective: Number(e.target.value) }))}
-                className="w-full px-2 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
+                className="w-full px-2 py-1.5 text-xs bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
               >
                 <option value={-1}>Omniscient (Full Map)</option>
                 {Array.from({ length: playerCount }).map((_, idx) => (
@@ -562,18 +568,18 @@ export default function App() {
                 ))}
               </select>
 
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 uppercase tracking-wider mt-3 mb-1.5">
-                <Layers className="w-3.5 h-3.5 text-slate-500" />
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 tracking-wide mt-3.5 mb-2">
+                <Layers className="w-3.5 h-3.5 text-slate-400" />
                 <span>Map Layers</span>
               </div>
-              <div className="space-y-1.5 text-xs text-slate-700">
+              <div className="space-y-1.5 text-xs text-slate-300">
                 {(
                   [
-                    ['showOre', 'Ore Deposits'],
-                    ['showMines', 'Concealed Mines'],
+                    ['showOre', 'Ore Crystals'],
+                    ['showMines', 'Hazard Mines'],
                     ['showOil', 'Oil Slicks'],
-                    ['showPortals', 'Portal Links'],
-                    ['showGrid', 'Tile Grid'],
+                    ['showPortals', 'Warp Portals'],
+                    ['showGrid', 'Tactical Grid'],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="flex items-center justify-between cursor-pointer select-none">
@@ -584,7 +590,7 @@ export default function App() {
                       onChange={(e) =>
                         setLayers((prev) => ({ ...prev, [key]: e.target.checked }))
                       }
-                      className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                      className="rounded border-[#263248] bg-[#0b0f17] text-sky-500 focus:ring-sky-500"
                     />
                   </label>
                 ))}
@@ -595,40 +601,41 @@ export default function App() {
           {/* Center Interactive Arena Stage */}
           <section className="order-1 lg:order-2 lg:col-span-9 xl:col-span-6 space-y-2.5">
             {/* Arena Status Strip */}
-            <div className="bg-white border border-slate-200 rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3 text-xs">
-                <span className="font-mono font-semibold text-slate-900">
+            <div className="bg-[#111622] border border-[#1e2738] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-xs">
+                <span className="font-mono font-semibold text-slate-100">
                   {replay.mapId} · {replay.width}×{replay.height} · Seed {replay.seed}
                 </span>
-                <span className="text-slate-400">|</span>
-                <span className="font-mono text-slate-700 tabular-nums">
-                  Turn <strong className="text-slate-900">{currentSnapshot.turn}</strong> / {replay.config.max_turns}
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="font-mono text-slate-300 tabular-nums">
+                  Turn <strong className="text-slate-100">{currentSnapshot.turn}</strong> / {replay.config.max_turns}
                 </span>
               </div>
 
               <div className="flex items-center gap-2 text-xs">
                 {!simProgress.done ? (
-                  <span className="font-mono text-sky-700 tabular-nums">
+                  <span className="font-mono text-sky-400 tabular-nums">
                     Simulating {simProgress.computed}/{simProgress.total}…
                   </span>
                 ) : replay.winner >= 0 ? (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
-                    <Trophy className="w-3.5 h-3.5 text-amber-500" />
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
+                    <Trophy className="w-3.5 h-3.5 text-amber-400" />
                     <span>
-                      {clampedTurnIdx >= maxComputedIdx ? 'Winner' : 'Final'}: <strong>P{replay.winner}</strong> (
+                      {clampedTurnIdx >= maxComputedIdx ? 'Winner' : 'Final'}: <strong className="text-slate-100">P{replay.winner}</strong> (
                       {replay.finalPlayers[replay.winner].bank.toLocaleString()})
                     </span>
                   </span>
                 ) : (
-                  <span className="font-mono text-slate-600">Tie Match</span>
+                  <span className="font-mono text-slate-400">Tie Match</span>
                 )}
               </div>
             </div>
 
-            {/* Canvas */}
+            {/* Tactical Arena Canvas */}
             <ArenaCanvas
               map={replay.initialMap}
               snapshot={currentSnapshot}
+              prevSnapshot={prevSnapshot}
               layers={effectiveLayers}
               turretRange={replay.config.turret_range}
               selectedCoords={selectedCoords}
@@ -638,7 +645,7 @@ export default function App() {
             />
 
             {/* Playback Dock */}
-            <div className="bg-white border border-slate-200 rounded-md px-3 py-2 flex flex-wrap items-center gap-2.5">
+            <div className="bg-[#111622] border border-[#1e2738] rounded-xl px-3.5 py-2.5 flex flex-wrap items-center gap-2.5">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -647,7 +654,7 @@ export default function App() {
                     setTurnIdx(0);
                   }}
                   aria-label="Jump to turn 0"
-                  className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-100"
+                  className="p-1.5 rounded-md border border-[#263248] bg-[#161e2e] text-slate-300 hover:text-slate-100 hover:border-slate-500 transition-colors"
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
@@ -658,7 +665,7 @@ export default function App() {
                     setTurnIdx((t) => Math.max(0, t - 1));
                   }}
                   aria-label="Step back one turn"
-                  className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-100"
+                  className="p-1.5 rounded-md border border-[#263248] bg-[#161e2e] text-slate-300 hover:text-slate-100 hover:border-slate-500 transition-colors"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -670,7 +677,7 @@ export default function App() {
                     }
                     setIsPlaying((p) => !p);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-sky-500 text-slate-950 hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
                 >
                   {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   <span>{isPlaying ? 'Pause' : 'Play'}</span>
@@ -682,7 +689,7 @@ export default function App() {
                     setTurnIdx((t) => Math.min(maxComputedIdx, t + 1));
                   }}
                   aria-label="Step forward one turn"
-                  className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-100"
+                  className="p-1.5 rounded-md border border-[#263248] bg-[#161e2e] text-slate-300 hover:text-slate-100 hover:border-slate-500 transition-colors"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -693,13 +700,13 @@ export default function App() {
                     setTurnIdx(maxComputedIdx);
                   }}
                   aria-label="Jump to latest turn"
-                  className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-100"
+                  className="p-1.5 rounded-md border border-[#263248] bg-[#161e2e] text-slate-300 hover:text-slate-100 hover:border-slate-500 transition-colors"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <div className="flex-1 min-w-[140px] flex items-center gap-2">
+              <div className="flex-1 min-w-[140px] flex items-center gap-2.5">
                 <input
                   type="range"
                   min={0}
@@ -710,23 +717,23 @@ export default function App() {
                     setTurnIdx(Number(e.target.value));
                   }}
                   aria-label="Turn scrubber"
-                  className="w-full accent-sky-600 cursor-pointer"
+                  className="w-full accent-sky-400 cursor-pointer"
                 />
-                <span className="text-xs font-mono text-slate-600 tabular-nums w-16 text-right shrink-0">
+                <span className="text-xs font-mono text-slate-400 tabular-nums w-16 text-right shrink-0">
                   {currentSnapshot.turn}/{maxComputedIdx}
                 </span>
               </div>
 
-              <div className="inline-flex rounded border border-slate-200 overflow-hidden shrink-0">
+              <div className="inline-flex rounded-lg border border-[#263248] bg-[#0b0f17] p-0.5 shrink-0">
                 {([1, 4, 10] as const).map((sp) => (
                   <button
                     key={sp}
                     type="button"
                     onClick={() => setSpeed(sp)}
-                    className={`px-2 py-1 text-xs font-mono whitespace-nowrap shrink-0 ${
+                    className={`px-2 py-1 text-xs font-mono rounded-md whitespace-nowrap shrink-0 transition-colors ${
                       speed === sp
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-white text-slate-600 hover:bg-slate-50'
+                        ? 'bg-sky-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {sp}×
@@ -735,92 +742,118 @@ export default function App() {
               </div>
             </div>
 
-            {/* Tile & Legend Strip */}
-            <div className="bg-white border border-slate-200 rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            {/* Tile Telemetry & Visual Sprite Legend Strip */}
+            <div className="bg-[#111622] border border-[#1e2738] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               {inspectedTile ? (
-                <div className="flex flex-wrap items-center gap-3 font-mono text-slate-700 tabular-nums">
-                  <span className="font-semibold text-slate-900">
+                <div className="flex flex-wrap items-center gap-2.5 font-mono text-slate-300 tabular-nums">
+                  <span className="font-semibold text-slate-100">
                     ({inspectedTile.x}, {inspectedTile.y})
                   </span>
-                  <span>{inspectedTile.terrain}</span>
+                  <span className="text-slate-500" aria-hidden="true">·</span>
+                  <span>
+                    {inspectedTile.terrain}
+                    {inspectedTile.portalPair !== null ? ` #${inspectedTile.portalPair}` : ''}
+                    {inspectedTile.vaultOwner !== null ? ` P${inspectedTile.vaultOwner}` : ''}
+                  </span>
                   {inspectedTile.visible && inspectedTile.ore > 0 && (
-                    <span className="text-amber-700 font-medium">Ore: {inspectedTile.ore}</span>
+                    <>
+                      <span className="text-slate-500" aria-hidden="true">·</span>
+                      <span className="text-amber-400 font-medium">Ore {inspectedTile.ore}</span>
+                    </>
                   )}
                   {inspectedTile.visible && inspectedTile.coins > 0 && (
-                    <span className="text-amber-600 font-medium">Coins: {inspectedTile.coins}</span>
+                    <>
+                      <span className="text-slate-500" aria-hidden="true">·</span>
+                      <span className="text-yellow-300 font-medium">Coins {inspectedTile.coins}</span>
+                    </>
                   )}
                   {inspectedTile.rover && (
-                    <span className="text-sky-700 font-medium">
-                      P{inspectedTile.rover.owner} {inspectedTile.rover.cls} #{inspectedTile.rover.id} · HP{' '}
-                      {inspectedTile.rover.hp}/{inspectedTile.rover.maxHp} · Cargo {inspectedTile.rover.cargo}/
-                      {inspectedTile.rover.maxCargo}
-                      {inspectedTile.rover.stuck ? ' · STUCK' : ''}
-                    </span>
+                    <>
+                      <span className="text-slate-500" aria-hidden="true">·</span>
+                      <span className="text-sky-300 font-medium">
+                        P{inspectedTile.rover.owner} {inspectedTile.rover.cls} #{inspectedTile.rover.id} · HP{' '}
+                        {inspectedTile.rover.hp}/{inspectedTile.rover.maxHp} · Cargo {inspectedTile.rover.cargo}/
+                        {inspectedTile.rover.maxCargo}
+                        {inspectedTile.rover.stuck ? ' · STUCK' : ''}
+                      </span>
+                    </>
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 text-slate-500">
-                  <Grid3X3 className="w-3.5 h-3.5" />
-                  <span>Hover or click any cell to inspect terrain, ore, coins, or rover telemetry.</span>
+                <div className="flex items-center gap-1.5 text-slate-400">
+                  <Grid3X3 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Hover or click any cell to inspect terrain, crystal ore, portals, or rover telemetry.</span>
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 font-mono">
-                <span>S Standard</span>
-                <span>M Miner</span>
-                <span>C Carrier</span>
-                <span>K Scout</span>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 font-mono">
+                <span>Miner (Drill)</span>
+                <span aria-hidden="true">·</span>
+                <span>Standard (Blaster)</span>
+                <span aria-hidden="true">·</span>
+                <span>Carrier (Gold Bay)</span>
+                <span aria-hidden="true">·</span>
+                <span>Scout (Sensor)</span>
               </div>
             </div>
           </section>
 
           {/* Right Scoreboard, Trajectory & Events Deck */}
-          <aside className="order-2 lg:order-3 lg:col-span-12 xl:col-span-4 space-y-3">
+          <aside className="order-2 lg:order-3 lg:col-span-12 xl:col-span-4 space-y-3.5">
             {/* Standings Table */}
-            <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
-              <div className="px-3.5 py-2 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+            <div className="bg-[#111622] border border-[#1e2738] rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-[#1e2738] bg-[#151c2a] flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-200 tracking-wide">
                   Live Standings
                 </span>
-                <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
                   Turn {currentSnapshot.turn}
                 </span>
               </div>
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-[#1a2232]">
                 {currentSnapshot.players.map((pl, idx) => {
                   const tc = TEAM_COLORS[idx % TEAM_COLORS.length];
                   return (
-                    <div key={idx} className="px-3.5 py-2.5">
+                    <div key={idx} className="px-4 py-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className="w-2.5 h-2.5 rounded-xs shrink-0"
                             style={{ backgroundColor: tc.fill }}
                           />
-                          <span className="text-sm font-medium text-slate-900 truncate">
+                          <span className="text-sm font-medium text-slate-100 truncate">
                             {playerNames[idx]}
                           </span>
                           {!pl.alive && (
-                            <span className="text-[10px] font-mono font-semibold text-rose-700 uppercase">
+                            <span className="text-[11px] font-mono font-semibold text-rose-400">
                               ELIM
                             </span>
                           )}
                         </div>
-                        <span className="text-base font-mono font-bold text-slate-900 tabular-nums">
+                        <span className="text-base font-mono font-bold text-slate-100 tabular-nums">
                           {pl.bank.toLocaleString()}
                         </span>
                       </div>
 
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 tabular-nums">
-                        <div className="flex items-center gap-3">
-                          <span>Rovers: {pl.roverCount}</span>
-                          <span>Cargo: {pl.cargoHeld}</span>
-                          <span>Mined: {pl.mined.toLocaleString()}</span>
-                          <span>Kills: {pl.kills}</span>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 tabular-nums">
+                        <div className="flex items-center gap-2.5">
+                          <span>Rovers {pl.roverCount}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Cargo {pl.cargoHeld}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Mined {pl.mined.toLocaleString()}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Kills {pl.kills}</span>
                         </div>
-                        <div className="flex items-center gap-1 text-slate-500" title="Upgrades: Cargo / Drill / Armor / Weapon / Sensor">
+                        <div
+                          className="flex items-center gap-1.5 text-slate-400"
+                          title="Upgrades: Cargo / Drill / Armor / Weapon / Sensor"
+                        >
                           {UPGRADE_NAMES.map((u) => (
-                            <span key={u}>
+                            <span
+                              key={u}
+                              className={pl.levels[u] > 0 ? 'text-sky-300 font-semibold' : 'text-slate-500'}
+                            >
                               {UPGRADE_ABBR[u]}
                               {pl.levels[u]}
                             </span>
@@ -838,32 +871,36 @@ export default function App() {
               turns={replay.turns}
               currentTurnIdx={clampedTurnIdx}
               playerNames={playerNames}
+              onSeekTurn={(nextIdx) => {
+                setIsPlaying(false);
+                setTurnIdx(nextIdx);
+              }}
             />
 
             {/* Turn Events Log */}
-            <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
-              <div className="px-3.5 py-2 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+            <div className="bg-[#111622] border border-[#1e2738] rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-[#1e2738] bg-[#151c2a] flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-200 tracking-wide">
                   Turn {currentSnapshot.turn} Events
                 </span>
-                <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
                   {currentSnapshot.events.length}
                 </span>
               </div>
-              <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+              <div className="max-h-52 overflow-y-auto divide-y divide-[#1a2232]">
                 {currentSnapshot.events.length === 0 ? (
-                  <div className="px-3.5 py-4 text-xs text-slate-500">
+                  <div className="px-4 py-4 text-xs text-slate-400">
                     No combat, deposit, spawn, or hazard events recorded on turn {currentSnapshot.turn}.
                   </div>
                 ) : (
                   currentSnapshot.events.slice(0, 24).map((ev, i) => {
                     const fmt = formatEvent(ev);
                     return (
-                      <div key={i} className="px-3.5 py-1.5 flex items-baseline justify-between gap-2 text-xs">
+                      <div key={i} className="px-4 py-1.5 flex items-baseline justify-between gap-2 text-xs">
                         <span className={`font-mono font-semibold text-[11px] shrink-0 ${fmt.tone}`}>
                           {fmt.label}
                         </span>
-                        <span className="font-mono text-slate-600 truncate">{fmt.detail}</span>
+                        <span className="font-mono text-slate-300 truncate">{fmt.detail}</span>
                       </div>
                     );
                   })

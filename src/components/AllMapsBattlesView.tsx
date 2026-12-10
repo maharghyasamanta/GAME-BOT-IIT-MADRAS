@@ -87,7 +87,6 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
     doneResults: MapBattleSummary[];
   } | null>(null);
 
-  // Reset or restore cached batch simulation whenever lineup, player count, 4P turns, or manual rerun changes
   useEffect(() => {
     const cached = ALL_MAPS_CACHE.get(matchupKey);
     if (cached && cached.length > 0) {
@@ -337,12 +336,12 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
     <button
       type="button"
       onClick={() => handleSort(key)}
-      className={`inline-flex items-center gap-1 font-semibold text-xs text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 ${
+      className={`inline-flex items-center gap-1 font-semibold text-xs text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0 transition-colors ${
         align === 'right' ? 'justify-end w-full' : ''
       }`}
     >
       <span>{label}</span>
-      <ArrowUpDown className="w-3 h-3 text-slate-400" />
+      <ArrowUpDown className="w-3 h-3 text-slate-500" />
     </button>
   );
 
@@ -361,28 +360,28 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
   return (
     <div className="max-w-[1440px] mx-auto w-full px-4 sm:px-6 py-5 space-y-4">
       {/* Matchup Setup & Batch Runner Bar */}
-      <section className="bg-white border border-slate-200 rounded-md p-4 space-y-4">
+      <section className="bg-[#111622] border border-[#1e2738] rounded-xl p-4 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">
+            <h2 className="text-lg font-display font-semibold text-slate-100">
               All-Map Battle Results (m01–m20)
             </h2>
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-slate-400">
               Simulate one lineup across all 20 official maps together and compare win rates, bank scores, and eliminations.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="inline-flex rounded border border-slate-200 overflow-hidden">
+            <div className="inline-flex rounded-lg border border-[#263248] bg-[#0b0f17] p-0.5">
               {([2, 4] as const).map((cnt) => (
                 <button
                   key={cnt}
                   type="button"
                   onClick={() => onPlayerCountChange(cnt)}
-                  className={`px-3 py-1.5 text-xs font-mono font-medium whitespace-nowrap shrink-0 ${
+                  className={`px-3 py-1 text-xs font-mono font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
                     playerCount === cnt
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white text-slate-600 hover:bg-slate-50'
+                      ? 'bg-sky-500 text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {cnt}P
@@ -392,8 +391,8 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
 
             {playerCount === 4 && (
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-medium text-slate-600 whitespace-nowrap">Turns:</span>
-                <div className="inline-flex rounded border border-slate-200 overflow-hidden">
+                <span className="text-xs font-medium text-slate-400 whitespace-nowrap">Turns:</span>
+                <div className="inline-flex rounded-lg border border-[#263248] bg-[#0b0f17] p-0.5">
                   {([200, 300, 500, 800] as const).map((t) => (
                     <button
                       key={t}
@@ -402,10 +401,10 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                         setTurnsDraft(String(t));
                         onTurns4pChange(t);
                       }}
-                      className={`px-2 py-1 text-xs font-mono whitespace-nowrap ${
+                      className={`px-2 py-1 text-xs font-mono rounded-md whitespace-nowrap transition-colors ${
                         turns4p === t
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'bg-sky-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       {t}
@@ -424,7 +423,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                     if (e.key === 'Enter') commitTurns4p(turnsDraft);
                   }}
                   aria-label="All battles 4P max turns"
-                  className="w-20 px-2 py-1 text-right text-xs font-mono bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500 tabular-nums"
+                  className="w-20 px-2 py-1 text-right text-xs font-mono bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-md focus:outline-none focus:border-sky-500 tabular-nums"
                 />
               </div>
             )}
@@ -432,10 +431,10 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
             <button
               type="button"
               onClick={handleRunOrStop}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                 isRunning
-                  ? 'bg-rose-600 text-white hover:bg-rose-700'
-                  : 'bg-sky-600 text-white hover:bg-sky-700'
+                  ? 'bg-rose-600 text-white hover:bg-rose-500'
+                  : 'bg-sky-500 text-slate-950 hover:bg-sky-400'
               }`}
             >
               {isRunning ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -454,7 +453,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
               <button
                 type="button"
                 onClick={handleRerunAll}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#263248] bg-[#161e2e] text-slate-200 hover:bg-[#1c263b] whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Restart</span>
@@ -465,7 +464,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
               type="button"
               onClick={handleExportCsv}
               disabled={results.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#263248] bg-[#161e2e] text-slate-200 hover:bg-[#1c263b] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
@@ -475,7 +474,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
 
         {/* Bot Lineup Selectors */}
         <div
-          className={`grid gap-3 pt-3 border-t border-slate-100 ${
+          className={`grid gap-3 pt-3 border-t border-[#1e2738] ${
             playerCount === 4 ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2'
           }`}
         >
@@ -483,7 +482,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
             <div key={idx}>
               <label
                 htmlFor={`all-maps-bot-p${idx}`}
-                className="flex items-center gap-1.5 text-xs font-medium text-slate-700 mb-1"
+                className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-1"
               >
                 <span
                   className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
@@ -495,7 +494,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                 id={`all-maps-bot-p${idx}`}
                 value={botId}
                 onChange={(e) => onBotChange(idx, e.target.value as BotProfileId)}
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
+                className="w-full px-2.5 py-1.5 text-xs bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-md focus:outline-none focus:border-sky-500"
               >
                 {BOT_PROFILES.map((bp) => (
                   <option key={bp.id} value={bp.id}>
@@ -508,8 +507,8 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
         </div>
 
         {/* Progress Strip */}
-        <div className="pt-2 border-t border-slate-100 space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-600">
+        <div className="pt-2 border-t border-[#1e2738] space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-400">
             <span>
               {isRunning && activeProgress
                 ? `Simulating ${activeProgress.mapId} (${activeProgress.mapIndex + 1} of ${totalMaps}) · Turn ${activeProgress.turn} / ${activeProgress.totalTurns}`
@@ -517,12 +516,12 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                   ? `Completed ${totalMaps} / ${totalMaps} official maps · ${effectiveMaxTurns} max turns · ${tieCount} ties`
                   : `Paused at ${results.length} / ${totalMaps} maps`}
             </span>
-            <span className="text-slate-900 font-semibold">{pctDone}%</span>
+            <span className="text-slate-100 font-semibold">{pctDone}%</span>
           </div>
-          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+          <div className="w-full h-1.5 bg-[#0b0f17] rounded-full overflow-hidden">
             <div
-              className="h-full bg-sky-600 transition-[width] duration-150"
-              style={{ width: `${pctDone}%` }}
+              className="h-full bg-sky-500 transition-transform duration-150 origin-left"
+              style={{ transform: `scaleX(${pctDone / 100})` }}
             />
           </div>
         </div>
@@ -540,7 +539,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
           return (
             <div
               key={st.playerIndex}
-              className="bg-white border border-slate-200 rounded-md p-3.5 space-y-2.5"
+              className="bg-[#111622] border border-[#1e2738] rounded-xl p-3.5 space-y-2.5"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -549,44 +548,44 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                     style={{ backgroundColor: tc.fill }}
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-mono text-slate-500">Player {st.playerIndex}</div>
-                    <div className="text-sm font-semibold text-slate-900 truncate">{st.label}</div>
+                    <div className="text-xs font-mono text-slate-400">Player {st.playerIndex}</div>
+                    <div className="text-sm font-semibold text-slate-100 truncate">{st.label}</div>
                   </div>
                 </div>
                 {isLeader && (
-                  <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap shrink-0">
+                  <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap shrink-0">
                     Leading
                   </span>
                 )}
               </div>
 
               <div className="flex items-baseline justify-between gap-2">
-                <div className="text-xl font-mono font-bold text-slate-900 tabular-nums">
-                  {st.wins} <span className="text-xs font-sans font-medium text-slate-500">wins</span>
+                <div className="text-xl font-mono font-bold text-slate-100 tabular-nums">
+                  {st.wins} <span className="text-xs font-sans font-medium text-slate-400">wins</span>
                 </div>
-                <div className="text-xs font-mono text-slate-600 tabular-nums">
+                <div className="text-xs font-mono text-slate-400 tabular-nums">
                   {st.winRatePct.toFixed(1)}% · {st.ties}T / {st.losses}L
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-x-3 gap-y-1 text-xs font-mono tabular-nums text-slate-600">
+              <div className="pt-2 border-t border-[#1e2738] grid grid-cols-2 gap-x-3 gap-y-1 text-xs font-mono tabular-nums text-slate-400">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Avg Bank</span>
-                  <span className="text-slate-900 font-medium">{st.avgBank.toLocaleString()}</span>
+                  <span className="text-slate-500">Avg Bank</span>
+                  <span className="text-slate-200 font-medium">{st.avgBank.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Avg Rank</span>
-                  <span className="text-slate-900 font-medium">
+                  <span className="text-slate-500">Avg Rank</span>
+                  <span className="text-slate-200 font-medium">
                     {st.mapsCompleted > 0 ? `#${st.avgRank.toFixed(2)}` : '—'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Total Bank</span>
-                  <span className="text-slate-700">{st.totalBank.toLocaleString()}</span>
+                  <span className="text-slate-500">Total Bank</span>
+                  <span className="text-slate-300">{st.totalBank.toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Kills / Elim</span>
-                  <span className="text-slate-700">
+                  <span className="text-slate-500">Kills / Elim</span>
+                  <span className="text-slate-300">
                     {st.totalKills} / {st.wipeoutsSuffered}
                   </span>
                 </div>
@@ -597,17 +596,17 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
       </section>
 
       {/* Per-Map Results Table */}
-      <section className="bg-white border border-slate-200 rounded-md overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <section className="bg-[#111622] border border-[#1e2738] rounded-xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#1e2738] bg-[#151c2a] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex items-baseline gap-2.5">
-            <h3 className="text-sm font-semibold text-slate-900">Per-Map Results</h3>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">
+            <h3 className="text-sm font-semibold text-slate-100">Per-Map Results</h3>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">
               {filteredRows.length} of {results.length} maps shown
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded border border-slate-200 overflow-hidden bg-white">
+            <div className="inline-flex rounded-lg border border-[#263248] bg-[#0b0f17] p-0.5">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -622,10 +621,10 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setOutcomeFilter(opt.id)}
-                  className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
                     outcomeFilter === opt.id
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      ? 'bg-sky-500 text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {opt.label}
@@ -639,7 +638,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="Filter map ID, size, or seed..."
               aria-label="Filter battle results by map"
-              className="w-52 px-2.5 py-1 text-xs bg-white border border-slate-200 rounded focus:outline-none focus:border-sky-500"
+              className="w-52 px-2.5 py-1 text-xs bg-[#0b0f17] text-slate-100 placeholder:text-slate-500 border border-[#263248] rounded-md focus:outline-none focus:border-sky-500"
             />
           </div>
         </div>
@@ -647,7 +646,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-slate-50/70 border-b border-slate-200">
+              <tr className="bg-[#131926] border-b border-[#1e2738]">
                 <th className="py-2.5 px-3 text-left">{sortHeader('Map', 'mapId', 'left')}</th>
                 <th className="py-2.5 px-3 text-left">{sortHeader('Winner', 'winner', 'left')}</th>
                 <th className="py-2.5 px-3 text-right">{sortHeader('Turns', 'turns')}</th>
@@ -656,21 +655,21 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                     {sortHeader(`P${idx} Bank`, `p${idx}` as SortKey)}
                   </th>
                 ))}
-                <th className="py-2.5 px-3 text-right font-semibold text-xs text-slate-600 whitespace-nowrap">
+                <th className="py-2.5 px-3 text-right font-semibold text-xs text-slate-400 whitespace-nowrap">
                   Arena
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#1a2232]">
               {filteredRows.map((row) => {
                 const winnerPlayer = row.winner >= 0 ? row.players[row.winner] : null;
                 const winnerColor = row.winner >= 0 ? TEAM_COLORS[row.winner % TEAM_COLORS.length].fill : null;
                 const hadElim = row.players.some((pl) => pl.eliminated);
                 return (
-                  <tr key={row.mapId} className="hover:bg-slate-50 transition-colors">
+                  <tr key={row.mapId} className="hover:bg-[#161e2e] transition-colors">
                     <td className="py-2 px-3 whitespace-nowrap">
-                      <span className="font-mono font-semibold text-slate-900">{row.mapId}</span>
-                      <span className="ml-2 text-xs font-mono text-slate-500 tabular-nums">
+                      <span className="font-mono font-semibold text-slate-100">{row.mapId}</span>
+                      <span className="ml-2 text-xs font-mono text-slate-400 tabular-nums">
                         {row.width}×{row.height}
                       </span>
                     </td>
@@ -682,19 +681,19 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                             className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
                             style={{ backgroundColor: winnerColor }}
                           />
-                          <span className="text-xs font-medium text-slate-900">
+                          <span className="text-xs font-medium text-slate-200">
                             P{row.winner} · {botLabels[winnerPlayer.botId] ?? winnerPlayer.botId}
                           </span>
                           {hadElim && row.turnsPlayed < row.maxTurns && (
-                            <span className="text-xs font-mono text-emerald-700">Wipeout</span>
+                            <span className="text-xs font-mono text-emerald-400">Wipeout</span>
                           )}
                         </div>
                       ) : (
-                        <span className="text-xs font-mono text-slate-500">Tie</span>
+                        <span className="text-xs font-mono text-slate-400">Tie</span>
                       )}
                     </td>
 
-                    <td className="py-2 px-3 text-right font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                    <td className="py-2 px-3 text-right font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
                       {row.turnsPlayed}
                       {row.turnsPlayed < row.maxTurns ? ` / ${row.maxTurns}` : ''}
                     </td>
@@ -706,12 +705,12 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                           key={pl.index}
                           className="py-2 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap"
                         >
-                          <div className={isWin ? 'font-bold text-slate-900' : 'text-slate-700'}>
+                          <div className={isWin ? 'font-bold text-slate-100' : 'text-slate-300'}>
                             {pl.bank.toLocaleString()}
                           </div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="text-[11px] text-slate-500">
                             {pl.eliminated ? (
-                              <span className="text-rose-700">Elim T{pl.elimTurn}</span>
+                              <span className="text-rose-400">Elim T{pl.elimTurn}</span>
                             ) : (
                               <span>
                                 #{pl.rank} · {pl.kills}K
@@ -726,7 +725,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onWatchMap(row.mapId)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:border-sky-500 hover:text-sky-700 whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-[#263248] bg-[#161e2e] text-slate-200 hover:border-sky-500 hover:text-sky-300 whitespace-nowrap shrink-0 transition-colors"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         <span>Watch</span>
@@ -740,7 +739,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                 <tr>
                   <td
                     colSpan={playerCount + 4}
-                    className="py-10 text-center text-sm text-slate-500"
+                    className="py-10 text-center text-sm text-slate-400"
                   >
                     {isRunning
                       ? `Running first map (${activeProgress?.mapId ?? 'm01'}) — results will stream in row by row...`
@@ -753,7 +752,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                 <tr>
                   <td
                     colSpan={playerCount + 4}
-                    className="py-8 text-center text-sm text-slate-500 space-y-2"
+                    className="py-8 text-center text-sm text-slate-400 space-y-2"
                   >
                     <div>No map battles match the current filter.</div>
                     <button
@@ -762,7 +761,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
                         setOutcomeFilter('all');
                         setSearchText('');
                       }}
-                      className="px-3 py-1 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      className="px-3 py-1 text-xs font-medium rounded-md border border-[#263248] bg-[#161e2e] text-slate-200 hover:bg-[#1c263b]"
                     >
                       Clear filters
                     </button>

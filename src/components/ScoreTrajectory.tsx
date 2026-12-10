@@ -6,17 +6,19 @@ interface ScoreTrajectoryProps {
   turns: TurnSnapshot[];
   currentTurnIdx: number;
   playerNames: string[];
+  onSeekTurn?: (turnIdx: number) => void;
 }
 
 export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
   turns,
   currentTurnIdx,
   playerNames,
+  onSeekTurn,
 }) => {
-  const width = 280;
-  const height = 104;
-  const padL = 36;
-  const padR = 8;
+  const width = 320;
+  const height = 112;
+  const padL = 38;
+  const padR = 10;
   const padT = 10;
   const padB = 18;
   const plotW = width - padL - padR;
@@ -55,7 +57,7 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
     });
 
     return { maxBank: mBank, yMax: yM, numPlayers: nP, playerLines: lines };
-  }, [turns, plotW, plotH]);
+  }, [turns, turns.length, turns[turns.length - 1]?.turn, plotW, plotH]);
 
   if (turns.length === 0) return null;
 
@@ -65,19 +67,28 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
   const safeTurnIdx = Math.min(Math.max(0, currentTurnIdx), turns.length - 1);
   const playheadX = toX(safeTurnIdx);
 
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!onSeekTurn) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * width;
+    const ratio = Math.max(0, Math.min(1, (relX - padL) / plotW));
+    onSeekTurn(Math.round(ratio * maxIdx));
+  };
+
   return (
-    <div className="bg-white border border-slate-200 rounded-md p-3">
+    <div className="bg-[#111622] border border-[#1e2738] rounded-xl p-3.5">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+        <span className="text-xs font-semibold text-slate-200 tracking-wide">
           Bank Balance Trajectory
         </span>
-        <span className="text-xs font-mono text-slate-500 tabular-nums">
+        <span className="text-xs font-mono text-slate-400 tabular-nums">
           Peak {maxBank.toLocaleString()}
         </span>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-24 overflow-visible"
+        onClick={handleSvgClick}
+        className={`w-full h-28 overflow-visible ${onSeekTurn ? 'cursor-pointer' : ''}`}
         role="img"
         aria-label="Bank balance over match turns"
       >
@@ -87,12 +98,12 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
           const y = toY(val);
           return (
             <g key={frac}>
-              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="#e2e8f0" strokeWidth="1" />
+              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="#1e293b" strokeWidth="1" />
               <text
-                x={padL - 4}
+                x={padL - 5}
                 y={y + 3}
                 textAnchor="end"
-                className="fill-slate-400 text-[9px] font-mono tabular-nums"
+                className="fill-slate-500 text-[9px] font-mono tabular-nums"
               >
                 {val >= 1000 ? `${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k` : val}
               </text>
@@ -102,18 +113,25 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
 
         {/* Player lines */}
         {Array.from({ length: numPlayers }).map((_, p) => {
-          const color = TEAM_COLORS[p % TEAM_COLORS.length].fill;
+          const tc = TEAM_COLORS[p % TEAM_COLORS.length];
           const curBank = turns[safeTurnIdx]?.players[p]?.bank ?? 0;
           return (
             <g key={p}>
-              <polyline fill="none" stroke={color} strokeWidth="1.75" points={playerLines[p]} />
+              <polyline
+                fill="none"
+                stroke={tc.stroke}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={playerLines[p]}
+              />
               <circle
                 cx={playheadX}
                 cy={toY(curBank)}
-                r="3"
-                fill={color}
-                stroke="#ffffff"
-                strokeWidth="1"
+                r="3.2"
+                fill={tc.fill}
+                stroke="#0f172a"
+                strokeWidth="1.2"
               />
             </g>
           );
@@ -125,32 +143,33 @@ export const ScoreTrajectory: React.FC<ScoreTrajectoryProps> = ({
           y1={padT}
           x2={playheadX}
           y2={padT + plotH}
-          stroke="#0f172a"
+          stroke="#e2e8f0"
+          strokeOpacity="0.65"
           strokeWidth="1"
           strokeDasharray="2 2"
         />
 
         {/* Turn axis label */}
-        <text x={padL} y={height - 3} className="fill-slate-400 text-[9px] font-mono tabular-nums">
+        <text x={padL} y={height - 3} className="fill-slate-500 text-[9px] font-mono tabular-nums">
           T0
         </text>
         <text
           x={width - padR}
           y={height - 3}
           textAnchor="end"
-          className="fill-slate-400 text-[9px] font-mono tabular-nums"
+          className="fill-slate-500 text-[9px] font-mono tabular-nums"
         >
           T{turns[turns.length - 1].turn}
         </text>
       </svg>
-      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600">
+      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
         {Array.from({ length: numPlayers }).map((_, p) => (
           <span key={p} className="inline-flex items-center gap-1.5">
             <span
               className="w-2 h-2 rounded-xs inline-block shrink-0"
               style={{ backgroundColor: TEAM_COLORS[p % TEAM_COLORS.length].fill }}
             />
-            <span className="truncate max-w-[110px]">{playerNames[p]}</span>
+            <span className="truncate max-w-[115px] text-slate-300">{playerNames[p]}</span>
           </span>
         ))}
       </div>

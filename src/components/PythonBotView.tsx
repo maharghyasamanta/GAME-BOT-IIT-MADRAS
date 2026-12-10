@@ -98,46 +98,46 @@ export const PythonBotView: React.FC = () => {
     <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Left Strategy Breakdown */}
       <div className="lg:col-span-4 space-y-4">
-        <div className="bg-white border border-slate-200 rounded-md p-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            Pure Python 3 Stdlib Bots (Igris & Legend)
+        <div className="bg-[#111622] border border-[#1e2738] rounded-xl p-4">
+          <h2 className="text-base font-display font-semibold text-slate-100">
+            Pure Python 3 Stdlib Bots (UNO v5, Igris & Legend)
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Igris (70% ARMOR Lv.3 + 30% win-required CARGO / DRILL / WEAPON / SENSOR) and Legend Eliminator in pure Python stdlib with sub-250 ms pathfinding.
+          <p className="mt-1 text-sm text-slate-400">
+            Tournament-ready Python stdlib bots with top-level <code className="text-sky-300">bot.cmd</code> packaging and deterministic sub-250 ms pathfinding.
           </p>
-          <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
-            <div className="border border-slate-100 rounded p-2">
-              <div className="text-xs text-slate-500">vs Starter Py</div>
-              <div className="text-sm font-mono font-semibold text-emerald-700 tabular-nums">
+          <div className="mt-3 pt-3 border-t border-[#1e2738] grid grid-cols-3 gap-2 text-center">
+            <div className="bg-[#0b0f17] border border-[#1e2738] rounded-lg p-2">
+              <div className="text-xs text-slate-400">vs Starter Py</div>
+              <div className="text-sm font-mono font-semibold text-emerald-400 tabular-nums">
                 19 / 20
               </div>
             </div>
-            <div className="border border-slate-100 rounded p-2">
-              <div className="text-xs text-slate-500">vs Starter C++</div>
-              <div className="text-sm font-mono font-semibold text-emerald-700 tabular-nums">
+            <div className="bg-[#0b0f17] border border-[#1e2738] rounded-lg p-2">
+              <div className="text-xs text-slate-400">vs Starter C++</div>
+              <div className="text-sm font-mono font-semibold text-emerald-400 tabular-nums">
                 20 / 20
               </div>
             </div>
-            <div className="border border-slate-100 rounded p-2">
-              <div className="text-xs text-slate-500">Peak Turn</div>
-              <div className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
+            <div className="bg-[#0b0f17] border border-[#1e2738] rounded-lg p-2">
+              <div className="text-xs text-slate-400">Peak Turn</div>
+              <div className="text-sm font-mono font-semibold text-slate-100 tabular-nums">
                 152 ms
               </div>
             </div>
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-md divide-y divide-slate-100">
+        <div className="bg-[#111622] border border-[#1e2738] rounded-xl divide-y divide-[#1a2232]">
           {BOT_STRATEGY_SECTIONS.map((sec, idx) => (
             <div key={sec.id} className="p-3.5">
               <div className="flex items-baseline gap-2">
-                <span className="font-mono text-xs font-semibold text-sky-700 tabular-nums">
-                  0{idx + 1}
+                <span className="font-mono text-xs font-semibold text-sky-400 tabular-nums">
+                  0{idx + 1}.
                 </span>
-                <h3 className="text-sm font-semibold text-slate-900">{sec.title}</h3>
+                <h3 className="text-sm font-semibold text-slate-100">{sec.title}</h3>
               </div>
-              <p className="mt-1 text-xs text-slate-600">{sec.summary}</p>
-              <ul className="mt-1.5 space-y-1 text-xs text-slate-500 list-disc pl-4">
+              <p className="mt-1 text-xs text-slate-300">{sec.summary}</p>
+              <ul className="mt-1.5 space-y-1 text-xs text-slate-400 list-disc pl-4">
                 {sec.details.map((d, i) => (
                   <li key={i}>{d}</li>
                 ))}
@@ -146,8 +146,8 @@ export const PythonBotView: React.FC = () => {
           ))}
         </div>
 
-        <div className="bg-slate-900 text-slate-100 rounded-md p-3.5 border border-slate-800">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+        <div className="bg-[#111622] text-slate-100 rounded-xl p-3.5 border border-[#1e2738]">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-300 tracking-wide mb-2">
             <Terminal className="w-3.5 h-3.5 text-sky-400" />
             <span>CLI Match Runner</span>
           </div>
@@ -158,24 +158,24 @@ export const PythonBotView: React.FC = () => {
       </div>
 
       {/* Right Code Viewer */}
-      <div className="lg:col-span-8 bg-white border border-slate-200 rounded-md flex flex-col overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+      <div className="lg:col-span-8 bg-[#111622] border border-[#1e2738] rounded-xl flex flex-col overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-[#1e2738] bg-[#151c2a] flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1">
             {(['uno_v5.py', 'igris.py', 'bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
               <button
                 key={file}
                 type="button"
                 onClick={() => setActiveFile(file)}
-                className={`px-3 py-1 text-xs font-mono font-medium rounded border whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1 text-xs font-mono font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
                   activeFile === file
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                    ? 'bg-sky-500 text-slate-950 border-sky-500 font-semibold'
+                    : 'bg-[#0b0f17] text-slate-300 border-[#263248] hover:border-slate-500'
                 }`}
               >
                 {file}
               </button>
             ))}
-            <span className="ml-2 text-xs font-mono text-slate-500 tabular-nums">
+            <span className="ml-2 text-xs font-mono text-slate-400 tabular-nums">
               {lines.length} lines
             </span>
           </div>
@@ -183,15 +183,15 @@ export const PythonBotView: React.FC = () => {
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-[#263248] bg-[#161e2e] text-slate-200 hover:bg-[#1c263b] whitespace-nowrap shrink-0"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
             <button
               type="button"
               onClick={() => handleDownload(activeFile, source)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-[#263248] bg-[#161e2e] text-slate-200 hover:bg-[#1c263b] whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download {activeFile}</span>
@@ -199,14 +199,14 @@ export const PythonBotView: React.FC = () => {
             <button
               type="button"
               onClick={handleDownloadZip}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-sky-600 bg-sky-600 text-white hover:bg-sky-700 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-sky-500 text-slate-950 hover:bg-sky-400 whitespace-nowrap shrink-0"
             >
               <Archive className="w-3.5 h-3.5" />
               <span>Download {activeBundle.zipName}</span>
             </button>
           </div>
         </div>
-        <div className="bg-[#0b1220] text-slate-200 overflow-auto max-h-[680px] p-3 font-mono text-xs leading-5">
+        <div className="bg-[#090d14] text-slate-200 overflow-auto max-h-[680px] p-3 font-mono text-xs leading-5">
           <table className="w-full border-collapse">
             <tbody>
               {lines.map((line, idx) => (

@@ -10,8 +10,9 @@
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #090d14;
+    color: #f1f5f9;
+    color-scheme: dark;
   }
 
   h1,
