@@ -222,39 +222,39 @@ function drawCrystalShard(
 }
 
 function drawOilPool(ctx: CanvasRenderingContext2D, px: number, py: number, cell: number) {
-  const pad = Math.max(1.2, cell * 0.07);
+  const pad = Math.max(1.1, cell * 0.06);
   const w = cell - pad * 2;
   const h = cell - pad * 2;
   const x = px + pad;
   const y = py + pad;
-  const r = Math.max(3, cell * 0.28);
+  const r = Math.max(3, cell * 0.3);
 
   // Dark viscous base pool
   drawRoundedRectPath(ctx, x, y, w, h, r);
-  ctx.fillStyle = 'rgba(19, 25, 37, 0.94)';
+  ctx.fillStyle = 'rgba(20, 26, 38, 0.92)';
   ctx.fill();
 
   // Iridescent petrol inner sheen
   const sheenGrad = ctx.createLinearGradient(x, y, x + w, y + h);
-  sheenGrad.addColorStop(0, 'rgba(168, 85, 247, 0.28)');
-  sheenGrad.addColorStop(0.5, 'rgba(34, 197, 94, 0.25)');
-  sheenGrad.addColorStop(1, 'rgba(56, 189, 248, 0.22)');
+  sheenGrad.addColorStop(0, 'rgba(168, 85, 247, 0.24)');
+  sheenGrad.addColorStop(0.55, 'rgba(34, 197, 94, 0.22)');
+  sheenGrad.addColorStop(1, 'rgba(56, 189, 248, 0.18)');
   ctx.fillStyle = sheenGrad;
   ctx.fill();
 
-  // Iridescent border ring
+  // Subtle translucent iridescent border ring
   const borderGrad = ctx.createLinearGradient(x, y, x + w, y + h);
-  borderGrad.addColorStop(0, '#a855f7');
-  borderGrad.addColorStop(0.5, '#4ade80');
-  borderGrad.addColorStop(1, '#60a5fa');
+  borderGrad.addColorStop(0, 'rgba(168, 85, 247, 0.55)');
+  borderGrad.addColorStop(0.5, 'rgba(74, 222, 128, 0.48)');
+  borderGrad.addColorStop(1, 'rgba(96, 165, 250, 0.42)');
   ctx.strokeStyle = borderGrad;
-  ctx.lineWidth = Math.max(1.1, cell * 0.055);
+  ctx.lineWidth = Math.max(1, cell * 0.048);
   ctx.stroke();
 
   // Gloss reflection arc inside top-left
   if (cell >= 12) {
-    ctx.strokeStyle = 'rgba(134, 239, 172, 0.35)';
-    ctx.lineWidth = Math.max(1, cell * 0.045);
+    ctx.strokeStyle = 'rgba(134, 239, 172, 0.28)';
+    ctx.lineWidth = Math.max(0.9, cell * 0.04);
     ctx.beginPath();
     ctx.arc(x + r * 1.05, y + r * 1.05, r * 0.55, Math.PI * 1.05, Math.PI * 1.68);
     ctx.stroke();
@@ -519,10 +519,10 @@ function drawRoverSprite(
   ctx.translate(cx, cy);
   ctx.rotate(facingRad);
 
-  const trackW = Math.max(2, cell * 0.15);
-  const trackH = Math.max(6, cell * 0.66);
-  const bodyW = Math.max(5, cell * 0.48);
-  const bodyH = Math.max(6, cell * 0.56);
+  const trackW = Math.max(2.2, cell * 0.16);
+  const trackH = Math.max(6.5, cell * 0.74);
+  const bodyW = Math.max(5.5, cell * 0.54);
+  const bodyH = Math.max(6.5, cell * 0.62);
 
   // 1. Left & right tank treads
   const leftTrackX = -bodyW / 2 - trackW * 0.72;
@@ -541,17 +541,17 @@ function drawRoverSprite(
     const cleatCount = 4;
     for (let c = 0; c < cleatCount; c++) {
       const cyOff = trackY + 1.5 + (c * (trackH - 4)) / (cleatCount - 1);
-      ctx.fillRect(leftTrackX + 0.5, cyOff, trackW - 1, Math.max(1, cell * 0.045));
-      ctx.fillRect(rightTrackX + 0.5, cyOff, trackW - 1, Math.max(1, cell * 0.045));
+      ctx.fillRect(leftTrackX + 0.5, cyOff, trackW - 1, Math.max(1, cell * 0.048));
+      ctx.fillRect(rightTrackX + 0.5, cyOff, trackW - 1, Math.max(1, cell * 0.048));
     }
   }
 
   // 2. Class-specific front attachments & chassis
   if (rover.cls === 'MINER') {
     // Conical silver spiral drill protruding forward (-Y)
-    const drillBaseY = -bodyH * 0.34;
-    const drillTipY = -cell * 0.49;
-    const drillHalfW = bodyW * 0.36;
+    const drillBaseY = -bodyH * 0.32;
+    const drillTipY = -cell * 0.54;
+    const drillHalfW = bodyW * 0.38;
 
     // Drill left bright half
     ctx.fillStyle = '#e2e8f0';
@@ -573,7 +573,7 @@ function drawRoverSprite(
 
     // Spiral drill thread lines
     ctx.strokeStyle = '#334155';
-    ctx.lineWidth = Math.max(0.9, cell * 0.045);
+    ctx.lineWidth = Math.max(1, cell * 0.048);
     ctx.beginPath();
     ctx.moveTo(-drillHalfW * 0.65, drillBaseY - (drillBaseY - drillTipY) * 0.25);
     ctx.lineTo(drillHalfW * 0.45, drillBaseY - (drillBaseY - drillTipY) * 0.45);
@@ -582,27 +582,27 @@ function drawRoverSprite(
     ctx.stroke();
 
     // Armored miner chassis
-    drawRoundedRectPath(ctx, -bodyW / 2, -bodyH * 0.36, bodyW, bodyH * 0.84, 2.5);
+    drawRoundedRectPath(ctx, -bodyW / 2, -bodyH * 0.34, bodyW, bodyH * 0.84, 2.5);
     ctx.fillStyle = tc.dark;
     ctx.fill();
     ctx.strokeStyle = tc.stroke;
-    ctx.lineWidth = Math.max(1, cell * 0.05);
+    ctx.lineWidth = Math.max(1.1, cell * 0.052);
     ctx.stroke();
 
     // Circular miner turret dome
     ctx.fillStyle = tc.fill;
     ctx.beginPath();
-    ctx.arc(0, bodyH * 0.06, bodyW * 0.38, 0, Math.PI * 2);
+    ctx.arc(0, bodyH * 0.07, bodyW * 0.4, 0, Math.PI * 2);
     ctx.fill();
 
     // Dark center hatch dot
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
-    ctx.arc(0, bodyH * 0.06, Math.max(1.4, bodyW * 0.16), 0, Math.PI * 2);
+    ctx.arc(0, bodyH * 0.07, Math.max(1.5, bodyW * 0.17), 0, Math.PI * 2);
     ctx.fill();
   } else if (rover.cls === 'CARRIER') {
     // Wide heavy hauler frame with golden cargo bed
-    const cW = bodyW * 1.08;
+    const cW = bodyW * 1.1;
     const cH = bodyH * 1.12;
     drawRoundedRectPath(ctx, -cW / 2, -cH / 2, cW, cH, 2.5);
     ctx.fillStyle = '#f8fafc';
@@ -612,8 +612,8 @@ function drawRoverSprite(
     ctx.stroke();
 
     // Golden cargo container bay
-    const bayW = cW * 0.74;
-    const bayH = cH * 0.74;
+    const bayW = cW * 0.76;
+    const bayH = cH * 0.76;
     drawRoundedRectPath(ctx, -bayW / 2, -bayH / 2, bayW, bayH, 1.5);
     ctx.fillStyle = '#eab308';
     ctx.fill();
@@ -624,7 +624,7 @@ function drawRoverSprite(
     // Front cab sensor dot
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
-    ctx.arc(0, -bayH * 0.18, Math.max(1.5, cW * 0.16), 0, Math.PI * 2);
+    ctx.arc(0, -bayH * 0.16, Math.max(1.6, cW * 0.17), 0, Math.PI * 2);
     ctx.fill();
   } else if (rover.cls === 'SCOUT') {
     // Sleek compact scout chassis
@@ -687,10 +687,10 @@ function drawRoverSprite(
 
   // 3. Unrotated overhead HP bar (matching the crisp floating bars in reference screenshot)
   if (cell >= 11) {
-    const bw = Math.max(10, cell * 0.76);
-    const bh = Math.max(2.4, cell * 0.12);
+    const bw = Math.max(10, cell * 0.78);
+    const bh = Math.max(2.5, cell * 0.13);
     const bx = cx - bw / 2;
-    const by = py - Math.max(2, cell * 0.1);
+    const by = py - Math.max(2.5, cell * 0.12);
     const ratio = Math.max(0, Math.min(1, rover.hp / Math.max(1, rover.maxHp)));
 
     ctx.fillStyle = 'rgba(7, 10, 18, 0.92)';
@@ -699,6 +699,20 @@ function drawRoverSprite(
     ctx.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#eab308' : '#ef4444';
     ctx.fillRect(bx, by, bw * ratio, bh);
   }
+}
+
+const FRAME_PAD = 10;
+const MAX_BOARD_H = 560;
+
+function computeBoardLayout(availW: number, mapW: number, mapH: number) {
+  const safeW = Math.max(280, availW);
+  const rawCell = Math.max(8, Math.min((safeW - FRAME_PAD * 2) / mapW, MAX_BOARD_H / mapH));
+  const boardW = Math.round(rawCell * mapW);
+  const boardH = Math.round(rawCell * mapH);
+  const cell = boardW / mapW;
+  const canvasW = boardW + FRAME_PAD * 2;
+  const canvasH = boardH + FRAME_PAD * 2;
+  return { cell, boardW, boardH, canvasW, canvasH, ox: FRAME_PAD, oy: FRAME_PAD };
 }
 
 export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
@@ -714,7 +728,7 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState({ width: 720, height: 560 });
+  const [availWidth, setAvailWidth] = useState<number>(680);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -722,9 +736,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     let rafId: number | null = null;
     const syncSize = () => {
       const w = el.clientWidth;
-      const h = el.clientHeight;
-      if (w > 40 && h > 40) {
-        setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      if (w > 40) {
+        setAvailWidth((prev) => (prev === w ? prev : w));
       }
     };
     syncSize();
@@ -739,6 +752,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     };
   }, []);
 
+  const layout = computeBoardLayout(availWidth, map.width, map.height);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -746,10 +761,13 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cw = size.width;
-    const ch = size.height;
-    const targetW = cw * dpr;
-    const targetH = ch * dpr;
+    const { cell, boardW, boardH, canvasW: cw, canvasH: ch, ox, oy } = computeBoardLayout(
+      availWidth,
+      map.width,
+      map.height
+    );
+    const targetW = Math.round(cw * dpr);
+    const targetH = Math.round(ch * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -759,16 +777,6 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     // Outer tactical frame backdrop
     ctx.fillStyle = '#0d111a';
     ctx.fillRect(0, 0, cw, ch);
-
-    const pad = 16;
-    const cell = Math.max(
-      6,
-      Math.floor(Math.min((cw - pad * 2) / map.width, (ch - pad * 2) / map.height))
-    );
-    const boardW = cell * map.width;
-    const boardH = cell * map.height;
-    const ox = Math.floor((cw - boardW) / 2);
-    const oy = Math.floor((ch - boardH) / 2);
 
     const visMask = layers.perspective >= 0 ? snapshot.visibleMasks[layers.perspective] : null;
     const senMask = layers.perspective >= 0 ? snapshot.sensedMasks[layers.perspective] : null;
@@ -817,8 +825,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         // Subtle deterministic floor dust speck on open tiles
         const h = tileHash(x, y, 0);
         if ((h & 7) === 0 && cell >= 12) {
-          const sx = px + 3 + ((h >>> 4) % Math.max(2, cell - 6));
-          const sy = py + 3 + ((h >>> 10) % Math.max(2, cell - 6));
+          const sx = px + 3 + ((h >>> 4) % Math.max(2, Math.floor(cell - 6)));
+          const sy = py + 3 + ((h >>> 10) % Math.max(2, Math.floor(cell - 6)));
           ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
           ctx.fillRect(sx, sy, 1.5, 1.5);
         }
@@ -929,8 +937,8 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
         // Deterministic stone texture notches
         if (cell >= 12) {
           const h = tileHash(x, y, 99);
-          const nx = px + 3 + (h % Math.max(2, cell - 7));
-          const ny = py + 3 + ((h >>> 6) % Math.max(2, cell - 8));
+          const nx = px + 3 + (h % Math.max(2, Math.floor(cell - 7)));
+          const ny = py + 3 + ((h >>> 6) % Math.max(2, Math.floor(cell - 8)));
           ctx.fillStyle = (h & 1) === 0 ? 'rgba(25, 32, 46, 0.35)' : 'rgba(148, 163, 184, 0.2)';
           ctx.fillRect(nx, ny, Math.max(2, cell * 0.14), Math.max(1.2, cell * 0.07));
         }
@@ -1045,21 +1053,13 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
     ctx.strokeStyle = '#1e2738';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(ox - 0.5, oy - 0.5, boardW + 1, boardH + 1);
-  }, [map, snapshot, prevSnapshot, layers, size, hoverCoords, selectedCoords, turretRange]);
+  }, [map, snapshot, prevSnapshot, layers, availWidth, hoverCoords, selectedCoords, turretRange]);
 
   const toGridCoords = (clientX: number, clientY: number): [number, number] | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const pad = 16;
-    const cell = Math.max(
-      6,
-      Math.floor(Math.min((size.width - pad * 2) / map.width, (size.height - pad * 2) / map.height))
-    );
-    const boardW = cell * map.width;
-    const boardH = cell * map.height;
-    const ox = Math.floor((size.width - boardW) / 2);
-    const oy = Math.floor((size.height - boardH) / 2);
+    const { cell, ox, oy } = computeBoardLayout(availWidth, map.width, map.height);
 
     const x = clientX - rect.left - ox;
     const y = clientY - rect.top - oy;
@@ -1070,38 +1070,39 @@ export const ArenaCanvas: React.FC<ArenaCanvasProps> = ({
   };
 
   return (
-    <div
-      ref={containerRef}
-      data-testid="arena-canvas-container"
-      style={{ height: `${size.height}px` }}
-      className="relative w-full bg-[#0d111a] rounded-xl border border-[#1e2738] shadow-inner overflow-hidden select-none"
-    >
-      <canvas
-        ref={canvasRef}
-        aria-label="Code Conquest tactical arena map"
-        className="w-full h-full block cursor-crosshair"
-        onMouseMove={(e) => {
-          const next = toGridCoords(e.clientX, e.clientY);
-          if (hoverCoords === next) return;
-          if (hoverCoords && next && hoverCoords[0] === next[0] && hoverCoords[1] === next[1]) return;
-          onHoverCoords(next);
-        }}
-        onMouseLeave={() => {
-          if (hoverCoords !== null) onHoverCoords(null);
-        }}
-        onClick={(e) => {
-          const coords = toGridCoords(e.clientX, e.clientY);
-          if (!coords) {
-            onSelectCoords(null);
-            return;
-          }
-          if (selectedCoords && selectedCoords[0] === coords[0] && selectedCoords[1] === coords[1]) {
-            onSelectCoords(null);
-          } else {
-            onSelectCoords(coords);
-          }
-        }}
-      />
+    <div ref={containerRef} className="w-full flex justify-center">
+      <div
+        data-testid="arena-canvas-container"
+        style={{ width: `${layout.canvasW}px`, height: `${layout.canvasH}px` }}
+        className="relative bg-[#0d111a] rounded-xl border border-[#1e2738] shadow-inner overflow-hidden select-none"
+      >
+        <canvas
+          ref={canvasRef}
+          aria-label="Code Conquest tactical arena map"
+          className="w-full h-full block cursor-crosshair"
+          onMouseMove={(e) => {
+            const next = toGridCoords(e.clientX, e.clientY);
+            if (hoverCoords === next) return;
+            if (hoverCoords && next && hoverCoords[0] === next[0] && hoverCoords[1] === next[1]) return;
+            onHoverCoords(next);
+          }}
+          onMouseLeave={() => {
+            if (hoverCoords !== null) onHoverCoords(null);
+          }}
+          onClick={(e) => {
+            const coords = toGridCoords(e.clientX, e.clientY);
+            if (!coords) {
+              onSelectCoords(null);
+              return;
+            }
+            if (selectedCoords && selectedCoords[0] === coords[0] && selectedCoords[1] === coords[1]) {
+              onSelectCoords(null);
+            } else {
+              onSelectCoords(coords);
+            }
+          }}
+        />
+      </div>
     </div>
   );
 };

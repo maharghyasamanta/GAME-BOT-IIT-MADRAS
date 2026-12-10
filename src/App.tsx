@@ -364,9 +364,9 @@ export default function App() {
       {activeTab === 'bot' && <PythonBotView />}
 
       {activeTab === 'arena' && (
-        <main className="flex-1 max-w-[1480px] w-full mx-auto px-4 sm:px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <main className="flex-1 max-w-[1520px] w-full mx-auto px-3 sm:px-5 py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* Left Configuration & Layers Rail */}
-          <aside className="order-3 lg:order-1 lg:col-span-3 xl:col-span-2 bg-[#111622] border border-[#1e2738] rounded-xl p-4 space-y-4">
+          <aside className="order-3 lg:order-1 lg:col-span-3 xl:col-span-2 bg-[#111622] border border-[#1e2738] rounded-xl p-3.5 space-y-3.5">
             <div>
               <label
                 htmlFor="map-select"
@@ -599,7 +599,7 @@ export default function App() {
           </aside>
 
           {/* Center Interactive Arena Stage */}
-          <section className="order-1 lg:order-2 lg:col-span-9 xl:col-span-6 space-y-2.5">
+          <section className="order-1 lg:order-2 lg:col-span-6 xl:col-span-7 space-y-2.5 min-w-0">
             {/* Arena Status Strip */}
             <div className="bg-[#111622] border border-[#1e2738] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 text-xs">
@@ -799,7 +799,7 @@ export default function App() {
           </section>
 
           {/* Right Scoreboard, Trajectory & Events Deck */}
-          <aside className="order-2 lg:order-3 lg:col-span-12 xl:col-span-4 space-y-3.5">
+          <aside className="order-2 lg:order-3 lg:col-span-3 xl:col-span-3 space-y-3 min-w-0">
             {/* Standings Table */}
             <div className="bg-[#111622] border border-[#1e2738] rounded-xl overflow-hidden">
               <div className="px-4 py-2.5 border-b border-[#1e2738] bg-[#151c2a] flex items-center justify-between">
