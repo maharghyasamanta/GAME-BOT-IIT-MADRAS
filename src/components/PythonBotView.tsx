@@ -6,9 +6,10 @@ import {
   BOT_STRATEGY_SECTIONS,
   IGRIS_PY_SOURCE,
   STARTER_PYTHON_PY_SOURCE,
+  UNO_V5_PY_SOURCE,
 } from '../game/botSource';
 
-type BotFileKey = 'igris.py' | 'bot.py' | 'starter_python.py' | 'bot.cmd';
+type BotFileKey = 'igris.py' | 'uno_v5.py' | 'bot.py' | 'starter_python.py' | 'bot.cmd';
 
 export const PythonBotView: React.FC = () => {
   const [activeFile, setActiveFile] = useState<BotFileKey>('igris.py');
@@ -17,11 +18,13 @@ export const PythonBotView: React.FC = () => {
   const source =
     activeFile === 'igris.py'
       ? IGRIS_PY_SOURCE
-      : activeFile === 'bot.py'
-        ? BOT_PY_SOURCE
-        : activeFile === 'starter_python.py'
-          ? STARTER_PYTHON_PY_SOURCE
-          : BOT_CMD_SOURCE;
+      : activeFile === 'uno_v5.py'
+        ? UNO_V5_PY_SOURCE
+        : activeFile === 'bot.py'
+          ? BOT_PY_SOURCE
+          : activeFile === 'starter_python.py'
+            ? STARTER_PYTHON_PY_SOURCE
+            : BOT_CMD_SOURCE;
   const lines = source.split('\n');
 
   const handleCopy = async () => {
@@ -112,8 +115,8 @@ export const PythonBotView: React.FC = () => {
       {/* Right Code Viewer */}
       <div className="lg:col-span-8 bg-white border border-slate-200 rounded-md flex flex-col overflow-hidden">
         <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
-            {(['igris.py', 'bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
+          <div className="flex flex-wrap items-center gap-1">
+            {(['igris.py', 'uno_v5.py', 'bot.py', 'starter_python.py', 'bot.cmd'] as const).map((file) => (
               <button
                 key={file}
                 type="button"

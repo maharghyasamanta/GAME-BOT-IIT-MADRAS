@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { createBotController } from './bots';
 import { BotController, BotPerception, GameEngine, MatchSession, runMatch } from './engine';
@@ -998,4 +999,136 @@ test('Kuldeep UNO v3, UNO v4, UNO v5, and APEX bots execute deterministic 2P and
     assert.equal(r4p1.finalPlayers[i].bank, r4p2.finalPlayers[i].bank);
   }
   assert.ok(r4p1.turns.length > 10);
+});
+
+test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 2P and 4P maps', () => {
+  const formatInit = (view: BotPerception): string => {
+    const cfgEntries = Object.entries(view.config);
+    const lines = [
+      `INIT ${view.me} ${view.playersCount} ${view.width} ${view.height} ${view.maxTurns}`,
+      `CONFIG ${cfgEntries.length}`,
+      ...cfgEntries.map(([k, v]) => `${k} ${v}`),
+      `VAULTS ${view.vaults.length}`,
+      ...view.vaults.map(([vx, vy], p) => `${p} ${vx} ${vy}`),
+      'END',
+    ];
+    return lines.join('\n') + '\n';
+  };
+
+  const formatTurn = (view: BotPerception): string => {
+    const rovers = [...view.myRovers, ...view.enemies].sort((a, b) => a.id - b.id);
+    const cells: string[] = [];
+    for (let i = 0; i < view.width * view.height; i++) {
+      if (!view.visibleMask[i]) continue;
+      const t = view.rock[i]
+        ? '#'
+        : view.portalAt[i] >= 0
+          ? 'P'
+          : view.hazard[i] && (view.sensedMask[i] || view.revealedHazards[i])
+            ? 'H'
+            : view.oil[i]
+              ? '~'
+              : '.';
+      cells.push(`${i % view.width} ${Math.trunc(i / view.width)} ${t} ${view.ore[i]} ${view.coins[i]}`);
+    }
+    const portals: string[] = [];
+    for (let k = 0; k < view.portals.length; k++) {
+      if (!view.portalKnown[k]) continue;
+      const [a, b] = view.portals[k];
+      portals.push(`${a % view.width} ${Math.trunc(a / view.width)} ${b % view.width} ${Math.trunc(b / view.width)}`);
+    }
+    return [
+      `TURN ${view.turn}`,
+      `PLAYERS ${view.players.length}`,
+      ...view.players.map(
+        (pl, q) =>
+          `${q} ${pl.bank} ${pl.alive ? 1 : 0} ${pl.levels.CARGO} ${pl.levels.DRILL} ${pl.levels.ARMOR} ${pl.levels.WEAPON} ${pl.levels.SENSOR}`
+      ),
+      `ROVERS ${rovers.length}`,
+      ...rovers.map((r) => `${r.id} ${r.owner} ${r.x} ${r.y} ${r.hp} ${r.cargo} ${r.cls} ${r.stuck ? 1 : 0}`),
+      `CELLS ${cells.length}`,
+      ...cells,
+      `PORTALS ${portals.length}`,
+      ...portals,
+      'WARNINGS 0',
+      'END',
+    ].join('\n') + '\n';
+  };
+
+  const normalizeDecisions = (dec: { acts: Map<number, { kind: string; dir?: number; target?: number }>; spawn: string | null; upgrade: string | null }) => {
+    const acts = [...dec.acts.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([id, act]) => [id, act]);
+    return JSON.stringify({ acts, spawn: dec.spawn, upgrade: dec.upgrade });
+  };
+
+  const parsePythonLine = (line: string) => {
+    const parts = line.split(';').filter(Boolean);
+    const turn = Number(parts[0]);
+    const acts = new Map<number, { kind: string; dir?: number; target?: number }>();
+    let spawn: string | null = null;
+    let upgrade: string | null = null;
+    const dirMap: Record<string, number> = { N: 0, E: 1, S: 2, W: 3 };
+    for (let i = 1; i < parts.length; i++) {
+      const tok = parts[i].split(' ');
+      const op = tok[0];
+      if (op === 'S') spawn = tok[1];
+      else if (op === 'U') upgrade = tok[1];
+      else if (op === 'M') acts.set(Number(tok[1]), { kind: 'M', dir: dirMap[tok[2]] });
+      else if (op === 'A') acts.set(Number(tok[1]), { kind: 'A', target: Number(tok[2]) });
+      else if (op === 'T') acts.set(Number(tok[1]), { kind: 'T', target: Number(tok[2]) });
+      else if (op === 'X') acts.set(Number(tok[1]), { kind: 'X' });
+      else if (op === 'R') acts.set(Number(tok[1]), { kind: 'R' });
+    }
+    return { turn, dec: { acts, spawn, upgrade } };
+  };
+
+  const verifyParity = (mapIdx: number, playersCount: number, seat: number, botIds: BotProfileId[], maxTurns: number) => {
+    const spec = TOURNAMENT_MAPS[mapIdx];
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height, max_turns: maxTurns });
+    const realBot = createBotController('uno_v5');
+    const transcript: string[] = [];
+    const expected: Array<{ turn: number; serialized: string }> = [];
+    let initialized = false;
+
+    const spyBot: BotController = {
+      id: 'uno_v5',
+      name: 'UNO v5 Spy',
+      decide(view) {
+        if (!initialized) {
+          transcript.push(formatInit(view));
+          initialized = true;
+        }
+        transcript.push(formatTurn(view));
+        const dec = realBot.decide(view);
+        expected.push({ turn: view.turn, serialized: normalizeDecisions(dec) });
+        return dec;
+      },
+    };
+
+    const bots = botIds.map((id, idx) => (idx === seat ? spyBot : createBotController(id)));
+    runMatch(spec.id, cfg, spec.seed, bots);
+
+    const stdout = execFileSync('python3', ['src/game/bots/KULDEEP/uno_v5.py'], {
+      input: transcript.join(''),
+      encoding: 'utf8',
+    });
+    const outLines = stdout.trim().split(/\r?\n/);
+    assert.equal(outLines[0], 'READY');
+    assert.equal(outLines.length - 1, expected.length, 'Turn count mismatch between TS and Python UNO v5');
+
+    for (let i = 0; i < expected.length; i++) {
+      const parsed = parsePythonLine(outLines[i + 1]);
+      assert.equal(parsed.turn, expected[i].turn, `Turn number mismatch at index ${i}`);
+      assert.equal(
+        normalizeDecisions(parsed.dec),
+        expected[i].serialized,
+        `Decision mismatch on turn ${expected[i].turn} (${spec.id}, ${playersCount}P)`
+      );
+    }
+  };
+
+  // Full 300-turn 2P parity on m01 and 80-turn 4P parity on m09
+  verifyParity(0, 2, 0, ['uno_v5', 'starter_python'], 300);
+  verifyParity(8, 4, 2, ['uno_v3', 'uno_v4', 'uno_v5', 'apex_bot'], 80);
 });

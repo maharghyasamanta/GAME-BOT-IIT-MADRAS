@@ -329,7 +329,7 @@ class PurePythonBotTests(unittest.TestCase):
     def test_starter_python_source_stdlib_and_logic(self):
         with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:
             ts_code = f.read()
-        m = re.search(r"export const STARTER_PYTHON_PY_SOURCE = String\.raw`(.*?)`;\s*$", ts_code, re.S)
+        m = re.search(r"export const STARTER_PYTHON_PY_SOURCE = String\.raw`(.*?)`;\s*\n", ts_code, re.S)
         self.assertIsNotNone(m, "Could not extract STARTER_PYTHON_PY_SOURCE from src/game/botSource.ts")
         starter_code = m.group(1)
 
@@ -512,7 +512,72 @@ class PurePythonBotTests(unittest.TestCase):
         )
         self.assertIn("U CARGO", cmds_c, f"Igris should pick CARGO on long-haul rich ore maps: {cmds_c}")
 
+    def test_uno_v5_python_stdlib_mapgen_and_cli(self):
+        with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:
+            ts_code = f.read()
+        m = re.search(r"export const UNO_V5_PY_SOURCE = String\.raw`(.*?)`;\s*$", ts_code, re.S)
+        self.assertIsNotNone(m, "Could not extract UNO_V5_PY_SOURCE from src/game/botSource.ts")
+        uno_src = m.group(1)
+
+        uno_disk_path = os.path.join(ROOT, "src", "game", "bots", "KULDEEP", "uno_v5.py")
+        with open(uno_disk_path, "r", encoding="utf-8") as f:
+            disk_src = f.read()
+        self.assertEqual(uno_src, disk_src, "UNO_V5_PY_SOURCE in botSource.ts must match src/game/bots/KULDEEP/uno_v5.py")
+
+        tree = ast.parse(uno_src)
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module.split(".")[0])
+        self.assertTrue(imports <= {"math", "sys"}, f"Unexpected imports in uno_v5.py: {imports}")
+
+        spec = importlib.util.spec_from_file_location("uno_v5_py_bot", uno_disk_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        # Verify SplitMix64 map generator inside uno_v5.py matches official m01 tournament metrics
+        m01_cfg = {
+            "width": 36,
+            "height": 24,
+            "rock_pct": 45,
+            "hazard_pct": 4,
+            "ore_clusters": 7,
+            "ore_peak": 140,
+            "oil_pct": 3,
+            "portal_pairs": 1,
+        }
+        m01 = mod.generate_map(m01_cfg, 2, 11)
+        self.assertEqual(sum(m01["ore"]), 32590)
+        self.assertEqual(sum(m01["hazard"]), 30)
+        self.assertEqual(sum(m01["oil"]), 40)
+
+        init_txt = build_init_frame(w=12, h=12)
+        cells = [(x, y, ".", 120 if (x, y) == (4, 4) else 0, 0) for y in range(12) for x in range(12)]
+        turn_txt = build_turn_frame(
+            turn=1,
+            players=[(0, 200, 1, [0, 0, 0, 0, 0]), (1, 200, 1, [0, 0, 0, 0, 0])],
+            rovers=[(1, 0, 2, 2, 100, 0, "STANDARD", 0)],
+            cells=cells,
+        )
+        proc = subprocess.run(
+            [sys.executable, uno_disk_path],
+            input=init_txt + turn_txt,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(proc.returncode, 0, f"uno_v5.py exited non-zero on EOF: stderr={proc.stderr}")
+        out_lines = proc.stdout.strip().splitlines()
+        self.assertEqual(out_lines[0], "READY")
+        self.assertTrue(out_lines[1].startswith("1;"), f"Bad turn output line: {out_lines[1]}")
+        self.assertIn("S STANDARD", out_lines[1])
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
