@@ -387,25 +387,30 @@ class PurePythonBotTests(unittest.TestCase):
                     imports.add(alias.name.split(".")[0])
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imports.add(node.module.split(".")[0])
-        self.assertTrue(imports <= {"sys", "time", "collections"}, f"Unexpected imports in igris.py: {imports}")
+        self.assertTrue(imports <= {"math", "sys", "time", "collections"}, f"Unexpected imports in igris.py: {imports}")
 
         spec = importlib.util.spec_from_file_location("igris_py_bot", igris_disk_path)
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         spec.loader.exec_module(mod)
 
-        init_txt = build_init_frame(w=12, h=12)
+        init_txt = build_init_frame(
+            w=12,
+            h=12,
+            extra_cfg={"symmetry": "rotational", "archetype": "tournament", "salvage_pct": 0},
+        )
         cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
-        # ARMOR Lv.2 -> Lv.3 (cost 600, bank 700), rover 1 at 50/180 HP (< 30%) threatened by enemy 99 at (5,4)
+        # ARMOR Lv.2 -> Lv.3 reactive upgrade when >=2 engaged injured rovers and nRovers >= 5
         lv = [0, 1, 2, 0, 0]
         turn_txt = build_turn_frame(
             turn=60,
-            players=[(0, 700, 1, lv), (1, 300, 1, [0, 1, 1, 0, 0])],
+            players=[(0, 700, 1, lv), (1, 300, 1, [0, 1, 1, 2, 0])],
             rovers=[
-                (1, 0, 5, 5, 50, 0, "STANDARD", 0),
-                (2, 0, 2, 2, 180, 0, "MINER", 0),
-                (3, 0, 2, 3, 180, 0, "MINER", 0),
-                (4, 0, 3, 2, 180, 0, "MINER", 0),
+                (1, 0, 5, 5, 25, 0, "STANDARD", 0),
+                (2, 0, 4, 3, 80, 0, "STANDARD", 0),
+                (3, 0, 2, 2, 180, 0, "MINER", 0),
+                (4, 0, 2, 3, 180, 0, "MINER", 0),
+                (5, 0, 3, 2, 180, 0, "MINER", 0),
                 (99, 1, 5, 4, 100, 0, "STANDARD", 0),
             ],
             cells=cells,
@@ -419,9 +424,9 @@ class PurePythonBotTests(unittest.TestCase):
         finally:
             sys.stdin = old_stdin
 
-        self.assertIn("U ARMOR", cmds, f"Igris must upgrade ARMOR Lv.2 -> Lv.3 when funded: {cmds}")
+        self.assertIn("U ARMOR", cmds, f"Igris must upgrade ARMOR Lv.2 -> Lv.3 under combat pressure when funded: {cmds}")
         r1_moves = [c for c in cmds if c.startswith("M 1 ")]
-        self.assertTrue(r1_moves and r1_moves[0] in ("M 1 W", "M 1 S"), f"Low-HP armored knight (<30%) should retreat: {cmds}")
+        self.assertTrue(r1_moves and r1_moves[0] in ("M 1 W", "M 1 S"), f"Low-HP armored knight should retreat: {cmds}")
 
         proc = subprocess.run(
             [sys.executable, igris_disk_path],
@@ -435,7 +440,7 @@ class PurePythonBotTests(unittest.TestCase):
         self.assertEqual(out_lines[0], "READY")
         self.assertIn("U ARMOR", out_lines[1])
 
-    def test_igris_python_win_required_30pct_utilities(self):
+    def test_igris_python_adaptive_tech_utilities(self):
         igris_disk_path = os.path.join(ROOT, "src", "game", "bots", "MAHARGHYA", "igris.py")
         spec = importlib.util.spec_from_file_location("igris_py_util_test", igris_disk_path)
         mod = importlib.util.module_from_spec(spec)
@@ -452,7 +457,7 @@ class PurePythonBotTests(unittest.TestCase):
             finally:
                 sys.stdin = old_stdin
 
-        # 1) WEAPON within 30% utility allowance when enemy leads in WEAPON tech
+        # 1) WEAPON upgrade during combat when ARMOR=1 & DRILL=1 and >= 6 rovers
         all_cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
         cmds_w = run_once(
             build_init_frame(w=12, h=12),
@@ -470,9 +475,9 @@ class PurePythonBotTests(unittest.TestCase):
                 cells=all_cells,
             ),
         )
-        self.assertIn("U WEAPON", cmds_w, f"Igris should pick WEAPON in 30% window when out-teched: {cmds_w}")
+        self.assertIn("U WEAPON", cmds_w, f"Igris should pick WEAPON when combat tech is next in fighting plan: {cmds_w}")
 
-        # 2) SENSOR post-ARMOR Lv.3 when fog frontier + hazards + enemy sensor require vision
+        # 2) SENSOR post-Combat Lv.3 when nRovers >= 9 and hazards/fog require vision
         vis_cells = [(x, y, ".", 0, 0) for y in range(5) for x in range(5)]
         cmds_s = run_once(
             build_init_frame(w=12, h=12, extra_cfg={"hazard_pct": 5}),
@@ -484,33 +489,138 @@ class PurePythonBotTests(unittest.TestCase):
                     (2, 0, 2, 3, 200, 0, "MINER", 0),
                     (3, 0, 3, 2, 200, 0, "MINER", 0),
                     (4, 0, 3, 3, 220, 0, "STANDARD", 0),
+                    (5, 0, 3, 4, 220, 0, "STANDARD", 0),
+                    (6, 0, 4, 3, 220, 0, "STANDARD", 0),
+                    (7, 0, 4, 4, 220, 0, "STANDARD", 0),
+                    (8, 0, 1, 2, 220, 0, "STANDARD", 0),
+                    (9, 0, 2, 1, 220, 0, "STANDARD", 0),
                 ],
                 cells=vis_cells,
             ),
         )
-        self.assertIn("U SENSOR", cmds_s, f"Igris should pick SENSOR when fog/hazards require vision: {cmds_s}")
+        self.assertIn("U SENSOR", cmds_s, f"Igris should pick SENSOR when nRovers>=9 & fog/hazards require vision: {cmds_s}")
 
-        # 3) CARGO post-ARMOR Lv.3 on long-haul rich ore map
+        # 3) CARGO Lv.1 on peace-economy opener with rich ore and >= 6 rovers
         ore_cells = [
             (x, y, ".", 600 if (x, y) in ((8, 9), (9, 8), (9, 9)) else 0, 0)
             for y in range(12)
             for x in range(12)
         ]
         cmds_c = run_once(
-            build_init_frame(w=12, h=12),
+            build_init_frame(w=24, h=24),
             build_turn_frame(
-                turn=70,
-                players=[(0, 400, 1, [0, 3, 3, 3, 1]), (1, 100, 1, [1, 0, 0, 0, 0])],
+                turn=20,
+                players=[(0, 400, 1, [0, 1, 0, 0, 0]), (1, 100, 1, [1, 0, 0, 0, 0])],
                 rovers=[
-                    (1, 0, 2, 2, 200, 0, "MINER", 0),
-                    (2, 0, 2, 3, 200, 0, "MINER", 0),
-                    (3, 0, 3, 2, 200, 0, "MINER", 0),
-                    (4, 0, 3, 3, 220, 0, "STANDARD", 0),
+                    (1, 0, 2, 2, 100, 0, "MINER", 0),
+                    (2, 0, 2, 3, 100, 0, "MINER", 0),
+                    (3, 0, 3, 2, 100, 0, "MINER", 0),
+                    (4, 0, 3, 3, 100, 0, "STANDARD", 0),
+                    (5, 0, 4, 3, 100, 0, "STANDARD", 0),
+                    (6, 0, 3, 4, 100, 0, "STANDARD", 0),
                 ],
                 cells=ore_cells,
             ),
         )
-        self.assertIn("U CARGO", cmds_c, f"Igris should pick CARGO on long-haul rich ore maps: {cmds_c}")
+        self.assertIn("U CARGO", cmds_c, f"Igris should pick CARGO Lv.1 on rich ore map with 6+ rovers: {cmds_c}")
+
+    def test_legend3_python_source_parity_and_features(self):
+        with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:
+            ts_code = f.read()
+        m = re.search(r"export const LEGEND3_PY_SOURCE = String\.raw`(.*?)`;\s*\n", ts_code, re.S)
+        self.assertIsNotNone(m, "Could not extract LEGEND3_PY_SOURCE from src/game/botSource.ts")
+        l3_src = m.group(1)
+
+        l3_disk_path = os.path.join(ROOT, "src", "game", "bots", "MAHARGHYA", "legend3.py")
+        with open(l3_disk_path, "r", encoding="utf-8") as f:
+            disk_src = f.read()
+        self.assertEqual(l3_src, disk_src, "LEGEND3_PY_SOURCE in botSource.ts must match src/game/bots/MAHARGHYA/legend3.py")
+
+        tree = ast.parse(l3_src)
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module.split(".")[0])
+        self.assertTrue(imports <= {"math", "sys", "time", "collections"}, f"Unexpected imports in legend3.py: {imports}")
+
+        spec = importlib.util.spec_from_file_location("legend3_py_bot", l3_disk_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        # 1) WEAPON Parity Reflex + T <target> <amount> ore handoff
+        init_txt = build_init_frame(
+            w=12,
+            h=12,
+            extra_cfg={"symmetry": "rotational", "archetype": "tournament", "salvage_pct": 0},
+        )
+        cells = [(x, y, ".", 0, 0) for y in range(12) for x in range(12)]
+        turn_txt = build_turn_frame(
+            turn=35,
+            players=[(0, 300, 1, [0, 1, 1, 0, 0]), (1, 150, 1, [0, 1, 1, 2, 0])],
+            rovers=[
+                (1, 0, 3, 3, 80, 90, "MINER", 0),
+                (2, 0, 2, 3, 120, 10, "CARRIER", 0),
+                (3, 0, 2, 2, 80, 0, "MINER", 0),
+                (4, 0, 5, 5, 140, 0, "STANDARD", 0),
+            ],
+            cells=cells,
+        )
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO(init_txt + turn_txt)
+            bot = mod.Legend3Bot()
+            bot.read_turn()
+            cmds = bot.decide()
+        finally:
+            sys.stdin = old_stdin
+
+        self.assertIn("U WEAPON", cmds, f"Legend 3.0 parity reflex must match enemy WEAPON lead: {cmds}")
+        t_cmds = [c for c in cmds if c.startswith("T 1 2 ")]
+        self.assertEqual(len(t_cmds), 1, f"Expected explicit T <id> <target> <amount> from Miner 1 to Carrier 2: {cmds}")
+        self.assertEqual(len(t_cmds[0].split()), 4, f"Expected 4 tokens in T command: {t_cmds[0]}")
+
+        # 2) Clean EOF + <250ms turn budget on 48x32 with 40 rovers
+        init_48 = build_init_frame(w=48, h=32, extra_cfg={"turn_ms": 250, "symmetry": "rotational", "archetype": "tournament"})
+        cells_48 = [(x, y, ".", 100 if (x + y) % 5 == 0 else 0, 0) for y in range(32) for x in range(48)]
+        rovers_48 = [
+            (i, 0, 2 + (i % 10), 2 + (i // 10) * 2, 100, 20 if i % 2 == 0 else 0, "MINER" if i % 3 else "STANDARD", 0)
+            for i in range(40)
+        ]
+        turn_48 = build_turn_frame(50, [(0, 500, 1, [1, 1, 1, 1, 0]), (1, 500, 1, [0, 0, 0, 0, 0])], rovers_48, cells_48)
+        t0 = time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, l3_disk_path],
+            input=init_48 + turn_48,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        elapsed_ms = (time.monotonic() - t0) * 1000
+        self.assertEqual(proc.returncode, 0, f"legend3.py exited non-zero on EOF: stderr={proc.stderr}")
+        out_lines = proc.stdout.strip().splitlines()
+        self.assertEqual(out_lines[0], "READY")
+        self.assertTrue(out_lines[1].startswith("50;"), f"Bad turn output line: {out_lines[1]}")
+        self.assertLess(elapsed_ms, 500.0)
+
+    def test_downloadable_pdfs_valid_structure(self):
+        expectations = {
+            os.path.join(ROOT, "public", "legend3_and_igris.pdf"): [b"Legend3Bot", b"IgrisBot"],
+            os.path.join(ROOT, "public", "maps_and_changed_files.pdf"): [b"m20", b"x128"],
+        }
+        for pdf_path, markers in expectations.items():
+            self.assertTrue(os.path.exists(pdf_path), f"Missing generated PDF: {pdf_path}")
+            with open(pdf_path, "rb") as f:
+                data = f.read()
+            self.assertTrue(data.startswith(b"%PDF-1.4"), f"Invalid PDF header in {pdf_path}")
+            self.assertIn(b"xref", data, f"Missing xref table in {pdf_path}")
+            self.assertIn(b"trailer", data, f"Missing trailer in {pdf_path}")
+            self.assertTrue(data.rstrip().endswith(b"%%EOF"), f"Missing %%EOF in {pdf_path}")
+            for marker in markers:
+                self.assertIn(marker, data, f"Missing expected marker {marker!r} in {pdf_path}")
 
     def test_uno_v5_python_stdlib_mapgen_and_cli(self):
         with open(BOT_SOURCE_TS, "r", encoding="utf-8") as f:

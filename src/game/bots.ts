@@ -4,6 +4,7 @@ import { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
 import { IgrisBot } from './bots/MAHARGHYA/igris';
 import { LegendBot } from './bots/MAHARGHYA/legend';
 import { Legend2Bot } from './bots/MAHARGHYA/legend2';
+import { Legend3Bot } from './bots/MAHARGHYA/legend3';
 import { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
 import { StarterPythonBot } from './bots/MAHARGHYA/starterPython';
 import { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
@@ -20,6 +21,7 @@ export { ConquestHeuristicBot } from './bots/MAHARGHYA/conquestHeuristic';
 export { IgrisBot } from './bots/MAHARGHYA/igris';
 export { LegendBot } from './bots/MAHARGHYA/legend';
 export { Legend2Bot } from './bots/MAHARGHYA/legend2';
+export { Legend3Bot } from './bots/MAHARGHYA/legend3';
 export { StarterCppBot } from './bots/MAHARGHYA/starterCpp';
 export { StarterPythonBot } from './bots/MAHARGHYA/starterPython';
 export { StarterPythonPlusBot } from './bots/MAHARGHYA/starterPythonPlus';
@@ -33,6 +35,8 @@ export { ApexBot } from './bots/KULDEEP/apexBot';
 
 export function createBotController(id: BotProfileId): BotController {
   switch (id) {
+    case 'legend_3':
+      return new Legend3Bot();
     case 'igris':
       return new IgrisBot();
     case 'legend':
@@ -66,9 +70,14 @@ export function createBotController(id: BotProfileId): BotController {
 
 export const BOT_PROFILES: Array<{ id: BotProfileId; label: string; tagline: string }> = [
   {
+    id: 'legend_3',
+    label: 'Legend 3.0',
+    tagline: '#1 Apex Eliminator: combat-tech parity reflexes, SplitMix64 148-map ID, focus-fire & outer r=3 vault siege',
+  },
+  {
     id: 'igris',
-    label: 'Igris (Python / 70% Armor Lv.3)',
-    tagline: '70% ARMOR Lv.3 vanguard + 30% win-required CARGO / DRILL / WEAPON / SENSOR upgrades, 70% armored knights',
+    label: 'Igris (Adaptive Vanguard)',
+    tagline: 'Adaptive multi-matchup vanguard: proportional Miner-Carrier-Knight scaling, counter-tech upgrades & vault raid',
   },
   {
     id: 'legend',

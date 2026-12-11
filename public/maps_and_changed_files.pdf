@@ -1,0 +1,461 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R] /Count 6 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 2191 >>
+stream
+BT
+/F2 11 Tf
+42 756 Td
+(Updated Files & Map Summary) Tj
+/F1 8 Tf
+0 -18 Td
+10.5 TL
+(Mars Rover Arena - Maps Catalog \(148 Maps\) & Updated Files Reference) Tj T*
+(====================================================================) Tj T*
+() Tj T*
+(Updated & Added Application Files:) Tj T*
+(  - src/game/bots/MAHARGHYA/legend3.ts        \(Legend 3.0 TypeScript Eliminator\)) Tj T*
+(  - src/game/bots/MAHARGHYA/legend3.py        \(Legend 3.0 Python 3 stdlib bot\)) Tj T*
+(  - src/game/bots/MAHARGHYA/igris.ts          \(Igris Adaptive Vanguard TS bot\)) Tj T*
+(  - src/game/bots/MAHARGHYA/igris.py          \(Igris Adaptive Vanguard Python 3 bot\)) Tj T*
+(  - src/game/bots.ts                          \(Bot registry & matchup labels\)) Tj T*
+(  - src/game/botSource.ts                     \(Bundled bot source & strategy notes\)) Tj T*
+(  - src/game/engine.ts                        \(Match engine & turn execution\)) Tj T*
+(  - src/game/mapGen.ts                        \(148-map procedural SplitMix64 generator\)) Tj T*
+(  - src/game/maps.ts                          \(20 Tournament + 128 Extended maps\)) Tj T*
+(  - src/game/tournamentRunner.ts              \(Batch tournament & standings runner\)) Tj T*
+(  - src/game/types.ts                         \(GameConfig, BotProfileId, Map types\)) Tj T*
+(  - src/components/PythonBotView.tsx          \(Python Bot download & strategy UI\)) Tj T*
+(  - src/components/TournamentMapsView.tsx     \(148-map tournament explorer & PDF link\)) Tj T*
+(  - src/components/AllMapsBattlesView.tsx     \(148-map tournament battle matrix\)) Tj T*
+(  - src/components/ArenaCanvas.tsx            \(Battlefield canvas renderer\)) Tj T*
+(  - src/components/ScoreTrajectory.tsx        \(Score progression chart\)) Tj T*
+(  - public/legend3_and_igris.pdf              \(Legend 3.0 & Igris PDF archive\)) Tj T*
+(  - public/maps_and_changed_files.pdf         \(This 148-map & file archive\)) Tj T*
+() Tj T*
+(Map Totals Parsed from src/game/maps.ts:) Tj T*
+(  - Official Tournament Maps \(m01-m20\):   20) Tj T*
+(  - Extended 1v1 Arenas      \(x001-x128\): 128) Tj T*
+(  - Total Maps:                           148) Tj T*
+ET
+BT
+/F1 8 Tf
+42 26 Td (Page 1 of 6) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 1796 >>
+stream
+BT
+/F2 11 Tf
+42 756 Td
+(Official Tournament Maps \(m01 - m20\)) Tj
+/F1 8 Tf
+0 -18 Td
+10.5 TL
+(m01   | 36x24 | seed=11    | ore=32590  | rock=16.0 % | mines=30  | oil=40) Tj T*
+(m02   | 36x24 | seed=36    | ore=32094  | rock=35.0 % | mines=20  | oil=60) Tj T*
+(m03   | 40x24 | seed=173   | ore=36968  | rock=16.0 % | mines=26  | oil=66) Tj T*
+(m04   | 24x40 | seed=68    | ore=41070  | rock=16.0 % | mines=24  | oil=50) Tj T*
+(m05   | 24x40 | seed=213   | ore=40396  | rock=21.5 % | mines=24  | oil=58) Tj T*
+(m06   | 40x24 | seed=129   | ore=41810  | rock=21.9 % | mines=38  | oil=52) Tj T*
+(m07   | 40x24 | seed=50    | ore=42542  | rock=35.8 % | mines=28  | oil=32) Tj T*
+(m08   | 24x40 | seed=152   | ore=35718  | rock=39.6 % | mines=24  | oil=36) Tj T*
+(m09   | 32x32 | seed=25    | ore=38034  | rock=16.0 % | mines=36  | oil=66) Tj T*
+(m10   | 32x32 | seed=44    | ore=43166  | rock=18.8 % | mines=28  | oil=64) Tj T*
+(m11   | 32x32 | seed=128   | ore=37806  | rock=21.3 % | mines=24  | oil=72) Tj T*
+(m12   | 32x32 | seed=94    | ore=47092  | rock=23.2 % | mines=36  | oil=48) Tj T*
+(m13   | 32x32 | seed=34    | ore=34792  | rock=26.4 % | mines=26  | oil=52) Tj T*
+(m14   | 32x32 | seed=165   | ore=36018  | rock=39.3 % | mines=22  | oil=36) Tj T*
+(m15   | 28x40 | seed=16    | ore=42326  | rock=16.1 % | mines=30  | oil=44) Tj T*
+(m16   | 28x40 | seed=42    | ore=44436  | rock=35.4 % | mines=24  | oil=44) Tj T*
+(m17   | 44x28 | seed=132   | ore=41290  | rock=16.2 % | mines=22  | oil=82) Tj T*
+(m18   | 44x28 | seed=127   | ore=41386  | rock=34.6 % | mines=22  | oil=90) Tj T*
+(m19   | 48x32 | seed=82    | ore=43312  | rock=16.4 % | mines=38  | oil=76) Tj T*
+(m20   | 48x32 | seed=213   | ore=50304  | rock=29.3 % | mines=34  | oil=58) Tj T*
+ET
+BT
+/F1 8 Tf
+42 26 Td (Page 2 of 6) Tj
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 4754 >>
+stream
+BT
+/F2 11 Tf
+42 756 Td
+(Extended 1v1 Blueprints \(x001 - x128\) \(1/4\)) Tj
+/F1 8 Tf
+0 -18 Td
+10.5 TL
+(x001  | Dusty Steppe             | 32x24 | s=1001 | rotational | open_plains      | ore=41028  |) Tj T*
+(     rock=3.4 % | m=16  | o=36) Tj T*
+(x002  | Mirror Flats             | 40x24 | s=1002 | horizontal | open_plains      | ore=44058  |) Tj T*
+(     rock=3.5 % | m=48  | o=84) Tj T*
+(x003  | Horizon Meadow           | 28x36 | s=1003 | vertical   | open_plains      | ore=35843  |) Tj T*
+(     rock=3.2 % | m=32  | o=100) Tj T*
+(x004  | Sunburst Square          | 32x32 | s=1004 | diagonal   | open_plains      | ore=35596  |) Tj T*
+(     rock=7.3 % | m=29  | o=104) Tj T*
+(x005  | Quad Savanna             | 36x36 | s=1005 | quad       | open_plains      | ore=107326 |) Tj T*
+(     rock=1.9 % | m=32  | o=84) Tj T*
+(x006  | Zero-Cover Blitz         | 28x20 | s=1006 | rotational | open_plains      | ore=23334  |) Tj T*
+(     rock=0   % | m=12  | o=12) Tj T*
+(x007  | Iron Labyrinth           | 33x25 | s=1011 | rotational | labyrinth        | ore=35149  |) Tj T*
+(     rock=32.5% | m=16  | o=50) Tj T*
+(x008  | Catacomb Mirror          | 37x25 | s=1012 | horizontal | labyrinth        | ore=34407  |) Tj T*
+(     rock=31.4% | m=23  | o=34) Tj T*
+(x009  | Vertical Vaults Maze     | 25x37 | s=1013 | vertical   | labyrinth        | ore=40057  |) Tj T*
+(     rock=33.7% | m=14  | o=26) Tj T*
+(x010  | Square Daedalus          | 31x31 | s=1014 | diagonal   | labyrinth        | ore=33533  |) Tj T*
+(     rock=31.7% | m=19  | o=31) Tj T*
+(x011  | Quad Hedge Maze          | 35x35 | s=1015 | quad       | labyrinth        | ore=94222  |) Tj T*
+(     rock=22.4% | m=42  | o=58) Tj T*
+(x012  | Grand Minotaur           | 45x31 | s=1016 | rotational | labyrinth        | ore=57780  |) Tj T*
+(     rock=30.3% | m=40  | o=68) Tj T*
+(x013  | Single Span              | 36x24 | s=1021 | horizontal | choke_bridge     | ore=30154  |) Tj T*
+(     rock=19.7% | m=20  | o=63) Tj T*
+(x014  | Twin Crossings           | 40x26 | s=1022 | rotational | choke_bridge     | ore=39480  |) Tj T*
+(     rock=26.9% | m=26  | o=32) Tj T*
+(x015  | North-South Causeway     | 26x40 | s=1023 | vertical   | choke_bridge     | ore=47510  |) Tj T*
+(     rock=25.9% | m=24  | o=64) Tj T*
+(x016  | Quad Isthmus             | 36x36 | s=1024 | quad       | choke_bridge     | ore=46600  |) Tj T*
+(     rock=37  % | m=16  | o=28) Tj T*
+(x017  | Bottleneck Gorge         | 44x24 | s=1025 | horizontal | choke_bridge     | ore=24164  |) Tj T*
+(     rock=17.4% | m=40  | o=55) Tj T*
+(x018  | Bridge & Warp            | 34x28 | s=1026 | rotational | choke_bridge     | ore=34719  |) Tj T*
+(     rock=23.3% | m=16  | o=54) Tj T*
+(x019  | Coral Atolls             | 36x28 | s=1031 | rotational | islands          | ore=42252  |) Tj T*
+(     rock=49.2% | m=16  | o=34) Tj T*
+(x020  | Twin Reefs               | 40x28 | s=1032 | horizontal | islands          | ore=42430  |) Tj T*
+(     rock=67  % | m=8   | o=28) Tj T*
+(x021  | Sky Archipelago          | 28x40 | s=1033 | vertical   | islands          | ore=33222  |) Tj T*
+(     rock=49.8% | m=16  | o=36) Tj T*
+(x022  | Diagonal Keys            | 34x34 | s=1034 | diagonal   | islands          | ore=39701  |) Tj T*
+(     rock=49.6% | m=24  | o=7) Tj T*
+(x023  | Quad Atoll Ring          | 36x36 | s=1035 | quad       | islands          | ore=100782 |) Tj T*
+(     rock=57.4% | m=24  | o=48) Tj T*
+(x024  | Shattered Sea            | 46x32 | s=1036 | rotational | islands          | ore=50818  |) Tj T*
+(     rock=56.9% | m=16  | o=32) Tj T*
+(x025  | Iron Bastions            | 36x24 | s=1041 | rotational | fortress         | ore=28570  |) Tj T*
+(     rock=23.1% | m=26  | o=48) Tj T*
+(x026  | Mirror Citadels          | 42x26 | s=1042 | horizontal | fortress         | ore=50145  |) Tj T*
+(     rock=24  % | m=38  | o=68) Tj T*
+(x027  | North-South Keeps        | 26x42 | s=1043 | vertical   | fortress         | ore=36133  |) Tj T*
+(     rock=26.7% | m=18  | o=68) Tj T*
+(x028  | Diagonal Strongholds     | 34x34 | s=1044 | diagonal   | fortress         | ore=34167  |) Tj T*
+(     rock=27.9% | m=36  | o=62) Tj T*
+(x029  | Quad Bunkers             | 38x38 | s=1045 | quad       | fortress         | ore=66355  |) Tj T*
+(     rock=30.6% | m=12  | o=74) Tj T*
+(x030  | Siege Grounds            | 44x30 | s=1046 | rotational | fortress         | ore=27341  |) Tj T*
+(     rock=26.4% | m=40  | o=85) Tj T*
+(x031  | Crown Caldera            | 32x26 | s=1051 | rotational | central_king     | ore=31587  |) Tj T*
+(     rock=13.5% | m=24  | o=34) Tj T*
+(x032  | Center Magnet            | 38x24 | s=1052 | horizontal | central_king     | ore=28269  |) Tj T*
+(     rock=24.6% | m=14  | o=30) Tj T*
+ET
+BT
+/F1 8 Tf
+42 26 Td (Page 3 of 6) Tj
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 4759 >>
+stream
+BT
+/F2 11 Tf
+42 756 Td
+(Extended 1v1 Blueprints \(x001 - x128\) \(2/4\)) Tj
+/F1 8 Tf
+0 -18 Td
+10.5 TL
+(x033  | Golden Spire             | 24x38 | s=1053 | vertical   | central_king     | ore=29268  |) Tj T*
+(     rock=19.7% | m=24  | o=42) Tj T*
+(x034  | Diamond Throne           | 32x32 | s=1054 | diagonal   | central_king     | ore=35232  |) Tj T*
+(     rock=22.2% | m=30  | o=67) Tj T*
+(x035  | Quad Crater              | 36x36 | s=1055 | quad       | central_king     | ore=45574  |) Tj T*
+(     rock=30.6% | m=24  | o=72) Tj T*
+(x036  | Center Bloodbath         | 28x28 | s=1056 | rotational | central_king     | ore=25093  |) Tj T*
+(     rock=29.1% | m=18  | o=70) Tj T*
+(x037  | Twin Expressways         | 40x24 | s=1061 | rotational | dual_lane        | ore=30287  |) Tj T*
+(     rock=30.2% | m=24  | o=52) Tj T*
+(x038  | Parallel Fronts          | 42x26 | s=1062 | horizontal | dual_lane        | ore=50057  |) Tj T*
+(     rock=23.3% | m=26  | o=76) Tj T*
+(x039  | Vertical Twin Lanes      | 24x42 | s=1063 | vertical   | dual_lane        | ore=42011  |) Tj T*
+(     rock=30.9% | m=16  | o=40) Tj T*
+(x040  | Divided Highway          | 36x28 | s=1064 | quad       | dual_lane        | ore=43344  |) Tj T*
+(     rock=30.3% | m=16  | o=32) Tj T*
+(x041  | Spine Canyon             | 46x28 | s=1065 | rotational | dual_lane        | ore=32016  |) Tj T*
+(     rock=34.5% | m=40  | o=62) Tj T*
+(x042  | Alpine Ridge             | 32x32 | s=1071 | diagonal   | diagonal_split   | ore=44271  |) Tj T*
+(     rock=26.4% | m=29  | o=64) Tj T*
+(x043  | Slash Divide             | 36x28 | s=1072 | rotational | diagonal_split   | ore=35634  |) Tj T*
+(     rock=35.1% | m=24  | o=36) Tj T*
+(x044  | Three Passes             | 36x36 | s=1073 | diagonal   | diagonal_split   | ore=23487  |) Tj T*
+(     rock=46.3% | m=16  | o=89) Tj T*
+(x045  | Faultline Rift           | 40x30 | s=1074 | rotational | diagonal_split   | ore=23744  |) Tj T*
+(     rock=33.2% | m=30  | o=98) Tj T*
+(x046  | Grand Cordillera         | 40x40 | s=1075 | diagonal   | diagonal_split   | ore=43640  |) Tj T*
+(     rock=42.1% | m=34  | o=66) Tj T*
+(x047  | Tar Basin                | 34x24 | s=1081 | rotational | oil_swamp        | ore=29943  |) Tj T*
+(     rock=21.6% | m=12  | o=240) Tj T*
+(x048  | Slick Marsh              | 38x26 | s=1082 | horizontal | oil_swamp        | ore=36034  |) Tj T*
+(     rock=26.9% | m=12  | o=320) Tj T*
+(x049  | Black Mire               | 26x38 | s=1083 | vertical   | oil_swamp        | ore=32561  |) Tj T*
+(     rock=16.4% | m=16  | o=372) Tj T*
+(x050  | Sludge Square            | 32x32 | s=1084 | diagonal   | oil_swamp        | ore=33698  |) Tj T*
+(     rock=31.3% | m=10  | o=319) Tj T*
+(x051  | Quad Bog                 | 36x36 | s=1085 | quad       | oil_swamp        | ore=48223  |) Tj T*
+(     rock=46.9% | m=4   | o=252) Tj T*
+(x052  | Blast Alley              | 34x24 | s=1091 | rotational | minefield        | ore=38462  |) Tj T*
+(     rock=25  % | m=44  | o=28) Tj T*
+(x053  | Scout Country            | 38x26 | s=1092 | horizontal | minefield        | ore=31697  |) Tj T*
+(     rock=32  % | m=64  | o=40) Tj T*
+(x054  | Tripwire Corridor        | 24x38 | s=1093 | vertical   | minefield        | ore=36227  |) Tj T*
+(     rock=17.1% | m=98  | o=52) Tj T*
+(x055  | Detonation Square        | 32x32 | s=1094 | diagonal   | minefield        | ore=33188  |) Tj T*
+(     rock=19.1% | m=113 | o=51) Tj T*
+(x056  | No Mans Land             | 36x36 | s=1095 | quad       | minefield        | ore=54190  |) Tj T*
+(     rock=23.5% | m=108 | o=56) Tj T*
+(x057  | Warp Crossroads          | 36x28 | s=1101 | rotational | portal_nexus     | ore=36567  |) Tj T*
+(     rock=28  % | m=14  | o=34) Tj T*
+(x058  | Rift Mirror              | 40x26 | s=1102 | horizontal | portal_nexus     | ore=35085  |) Tj T*
+(     rock=15.4% | m=32  | o=76) Tj T*
+(x059  | Wormhole Spire           | 28x40 | s=1103 | vertical   | portal_nexus     | ore=23999  |) Tj T*
+(     rock=30.7% | m=24  | o=64) Tj T*
+(x060  | Stargate Matrix          | 34x34 | s=1104 | diagonal   | portal_nexus     | ore=32779  |) Tj T*
+(     rock=21.2% | m=20  | o=69) Tj T*
+(x061  | Hyperlink Vaults         | 40x40 | s=1105 | quad       | portal_nexus     | ore=75658  |) Tj T*
+(     rock=23.9% | m=44  | o=64) Tj T*
+(x062  | El Dorado                | 36x26 | s=1111 | rotational | ore_rush         | ore=124887 |) Tj T*
+(     rock=19.9% | m=22  | o=56) Tj T*
+(x063  | Crystal Bonanza          | 40x28 | s=1112 | horizontal | ore_rush         | ore=105598 |) Tj T*
+(     rock=22.7% | m=34  | o=48) Tj T*
+(x064  | Gold Vein Canyon         | 28x40 | s=1113 | vertical   | ore_rush         | ore=105364 |) Tj T*
+(     rock=10.2% | m=34  | o=126) Tj T*
+ET
+BT
+/F1 8 Tf
+42 26 Td (Page 4 of 6) Tj
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Length 4756 >>
+stream
+BT
+/F2 11 Tf
+42 756 Td
+(Extended 1v1 Blueprints \(x001 - x128\) \(3/4\)) Tj
+/F1 8 Tf
+0 -18 Td
+10.5 TL
+(x065  | Motherlode Square        | 36x36 | s=1114 | diagonal   | ore_rush         | ore=66733  |) Tj T*
+(     rock=67.1% | m=9   | o=62) Tj T*
+(x066  | Quad Klondike            | 38x38 | s=1115 | quad       | ore_rush         | ore=220387 |) Tj T*
+(     rock=16.1% | m=44  | o=52) Tj T*
+(x067  | Dustbowl Scrap           | 32x22 | s=1121 | rotational | ore_scarcity     | ore=5854   |) Tj T*
+(     rock=8   % | m=24  | o=40) Tj T*
+(x068  | Famine Front             | 34x24 | s=1122 | horizontal | ore_scarcity     | ore=5130   |) Tj T*
+(     rock=40.7% | m=12  | o=60) Tj T*
+(x069  | Austerity Spire          | 22x34 | s=1123 | vertical   | ore_scarcity     | ore=4837   |) Tj T*
+(     rock=4.3 % | m=32  | o=60) Tj T*
+(x070  | Lean Wasteland           | 28x28 | s=1124 | diagonal   | ore_scarcity     | ore=6356   |) Tj T*
+(     rock=14.7% | m=19  | o=60) Tj T*
+(x071  | Raid or Starve           | 32x32 | s=1125 | quad       | ore_scarcity     | ore=8307   |) Tj T*
+(     rock=2.3 % | m=16  | o=96) Tj T*
+(x072  | Pocket Cage 16x16        | 16x16 | s=1131 | rotational | vault_brawl      | ore=10350  |) Tj T*
+(     rock=1.6 % | m=6   | o=12) Tj T*
+(x073  | Knife Fight 18x14        | 18x14 | s=1132 | horizontal | vault_brawl      | ore=8771   |) Tj T*
+(     rock=14.3% | m=2   | o=8) Tj T*
+(x074  | Short Fuse 20x16         | 20x16 | s=1133 | rotational | vault_brawl      | ore=10790  |) Tj T*
+(     rock=1.3 % | m=6   | o=22) Tj T*
+(x075  | Pit Arena 20x20          | 20x20 | s=1134 | diagonal   | vault_brawl      | ore=13650  |) Tj T*
+(     rock=29  % | m=4   | o=21) Tj T*
+(x076  | Quad Skirmish 22x18      | 22x18 | s=1135 | quad       | vault_brawl      | ore=28162  |) Tj T*
+(     rock=17.2% | m=4   | o=12) Tj T*
+(x077  | Continental 52x32        | 52x32 | s=1141 | rotational | marathon         | ore=55040  |) Tj T*
+(     rock=18.3% | m=46  | o=140) Tj T*
+(x078  | Grand Theater 56x36      | 56x36 | s=1142 | horizontal | marathon         | ore=55833  |) Tj T*
+(     rock=25.4% | m=40  | o=94) Tj T*
+(x079  | Titan Grid 48x48         | 48x48 | s=1143 | diagonal   | marathon         | ore=75784  |) Tj T*
+(     rock=11  % | m=45  | o=227) Tj T*
+(x080  | Long Horizon 60x32       | 60x32 | s=1144 | vertical   | marathon         | ore=60031  |) Tj T*
+(     rock=37.1% | m=34  | o=20) Tj T*
+(x081  | Four-Way Plaza           | 34x26 | s=1151 | rotational | crossroads       | ore=37700  |) Tj T*
+(     rock=16.3% | m=36  | o=48) Tj T*
+(x082  | Grand Boulevard          | 38x28 | s=1152 | horizontal | crossroads       | ore=46463  |) Tj T*
+(     rock=26.5% | m=24  | o=38) Tj T*
+(x083  | Axis Junction            | 34x34 | s=1153 | diagonal   | crossroads       | ore=42869  |) Tj T*
+(     rock=16.5% | m=21  | o=103) Tj T*
+(x084  | Quad Intersection        | 38x38 | s=1154 | quad       | crossroads       | ore=77601  |) Tj T*
+(     rock=37.4% | m=36  | o=112) Tj T*
+(x085  | Vortex Coil              | 32x28 | s=1161 | rotational | spiral           | ore=34242  |) Tj T*
+(     rock=18.3% | m=18  | o=74) Tj T*
+(x086  | Nautilus Shell           | 36x36 | s=1162 | rotational | spiral           | ore=45785  |) Tj T*
+(     rock=21.9% | m=28  | o=78) Tj T*
+(x087  | Cyclone Labyrinth        | 40x32 | s=1163 | rotational | spiral           | ore=43630  |) Tj T*
+(     rock=21.1% | m=48  | o=54) Tj T*
+(x088  | Galactic Swirl           | 44x36 | s=1164 | rotational | spiral           | ore=54300  |) Tj T*
+(     rock=22.6% | m=38  | o=94) Tj T*
+(x089  | Colonnade Court          | 34x24 | s=1171 | rotational | checker_pillars  | ore=30892  |) Tj T*
+(     rock=8.3 % | m=26  | o=80) Tj T*
+(x090  | Marble Ruins             | 38x26 | s=1172 | horizontal | checker_pillars  | ore=43823  |) Tj T*
+(     rock=7.3 % | m=24  | o=72) Tj T*
+(x091  | Shattered Temple         | 32x32 | s=1173 | diagonal   | checker_pillars  | ore=45212  |) Tj T*
+(     rock=3.7 % | m=42  | o=66) Tj T*
+(x092  | Quad Pillars             | 36x36 | s=1174 | quad       | checker_pillars  | ore=84488  |) Tj T*
+(     rock=6.9 % | m=32  | o=56) Tj T*
+(x093  | Ultra-Wide Corridor      | 48x18 | s=1181 | horizontal | standard         | ore=29523  |) Tj T*
+(     rock=18.8% | m=28  | o=44) Tj T*
+(x094  | Ultra-Tall Shaft         | 18x48 | s=1182 | vertical   | standard         | ore=29327  |) Tj T*
+(     rock=10  % | m=46  | o=76) Tj T*
+(x095  | Diagonal Cavern 28       | 28x28 | s=1183 | diagonal   | standard         | ore=36215  |) Tj T*
+(     rock=18  % | m=18  | o=34) Tj T*
+(x096  | Quad Cavern 36           | 36x36 | s=1184 | quad       | standard         | ore=80592  |) Tj T*
+(     rock=25  % | m=20  | o=96) Tj T*
+ET
+BT
+/F1 8 Tf
+42 26 Td (Page 5 of 6) Tj
+ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 13 0 R >>
+endobj
+15 0 obj
+<< /Length 4805 >>
+stream
+BT
+/F2 11 Tf
+42 756 Td
+(Extended 1v1 Blueprints \(x001 - x128\) \(4/4\)) Tj
+/F1 8 Tf
+0 -18 Td
+10.5 TL
+(x097  | Horizontal Cavern 40     | 40x28 | s=1185 | horizontal | standard         | ore=43939  |) Tj T*
+(     rock=14.8% | m=32  | o=62) Tj T*
+(x098  | Vertical Cavern 28       | 28x40 | s=1186 | vertical   | standard         | ore=35035  |) Tj T*
+(     rock=32.9% | m=22  | o=32) Tj T*
+(x099  | Highland Bastion         | 36x24 | s=2001 | asymmetric | asymmetric_siege | ore=35519  |) Tj T*
+(     rock=16.1% | m=24  | o=41) Tj T*
+(x100  | Crag vs Steppe           | 40x26 | s=2002 | asymmetric | asymmetric_siege | ore=31828  |) Tj T*
+(     rock=16.9% | m=27  | o=70) Tj T*
+(x101  | Cliffside Hold           | 32x32 | s=2003 | asymmetric | asymmetric_siege | ore=29373  |) Tj T*
+(     rock=15.1% | m=32  | o=64) Tj T*
+(x102  | Vertical Siege           | 26x40 | s=2004 | asymmetric | asymmetric_siege | ore=37343  |) Tj T*
+(     rock=12.9% | m=34  | o=65) Tj T*
+(x103  | Breakout Citadel         | 44x28 | s=2005 | asymmetric | asymmetric_siege | ore=30201  |) Tj T*
+(     rock=13.3% | m=35  | o=118) Tj T*
+(x104  | Tight Siege Pocket       | 28x24 | s=2006 | asymmetric | asymmetric_siege | ore=29300  |) Tj T*
+(     rock=11.2% | m=24  | o=51) Tj T*
+(x105  | Vanguard vs Vault        | 36x24 | s=2011 | asymmetric | asymmetric_rich_vs_close | ore=) Tj T*
+(    21491  | rock=30.1% | m=21  | o=50) Tj T*
+(x106  | Deep Mine vs Forward     | 40x28 | s=2012 | asymmetric | asymmetric_rich_vs_close | ore=) Tj T*
+(    34766  | rock=20.9% | m=16  | o=99) Tj T*
+(x107  | Corner Hoard vs Hub      | 32x32 | s=2013 | asymmetric | asymmetric_rich_vs_close | ore=) Tj T*
+(    29252  | rock=28.8% | m=30  | o=48) Tj T*
+(x108  | Tall Asymmetric Trade    | 28x40 | s=2014 | asymmetric | asymmetric_rich_vs_close | ore=) Tj T*
+(    35774  | rock=19  % | m=36  | o=63) Tj T*
+(x109  | Wide Gold Gamble         | 46x26 | s=2015 | asymmetric | asymmetric_rich_vs_close | ore=) Tj T*
+(    32106  | rock=23.7% | m=36  | o=93) Tj T*
+(x110  | Blitz Rich vs Close      | 26x22 | s=2016 | asymmetric | asymmetric_rich_vs_close | ore=) Tj T*
+(    16956  | rock=28.1% | m=15  | o=26) Tj T*
+(x111  | Wilderness Drift         | 36x24 | s=2021 | asymmetric | asymmetric_chaos | ore=18625  |) Tj T*
+(     rock=15.9% | m=15  | o=48) Tj T*
+(x112  | Skewed Horizon           | 40x24 | s=2022 | asymmetric | asymmetric_chaos | ore=18395  |) Tj T*
+(     rock=33  % | m=19  | o=63) Tj T*
+(x113  | Uneven Fault             | 26x38 | s=2023 | asymmetric | asymmetric_chaos | ore=19089  |) Tj T*
+(     rock=13.7% | m=18  | o=137) Tj T*
+(x114  | Broken Square            | 32x32 | s=2024 | asymmetric | asymmetric_chaos | ore=24779  |) Tj T*
+(     rock=26.4% | m=53  | o=50) Tj T*
+(x115  | Outlier Pocket           | 38x28 | s=2025 | asymmetric | asymmetric_chaos | ore=21185  |) Tj T*
+(     rock=41.7% | m=29  | o=53) Tj T*
+(x116  | Wild Canyon              | 44x28 | s=2026 | asymmetric | asymmetric_chaos | ore=19847  |) Tj T*
+(     rock=29.5% | m=30  | o=61) Tj T*
+(x117  | Cratered Wastes          | 34x34 | s=2027 | asymmetric | asymmetric_chaos | ore=28966  |) Tj T*
+(     rock=22.8% | m=46  | o=77) Tj T*
+(x118  | Frontier Scramble        | 30x22 | s=2028 | asymmetric | asymmetric_chaos | ore=13450  |) Tj T*
+(     rock=28.3% | m=16  | o=25) Tj T*
+(x119  | Asymmetric Plains        | 36x24 | s=2031 | asymmetric | open_plains      | ore=27460  |) Tj T*
+(     rock=5.4 % | m=19  | o=55) Tj T*
+(x120  | Asymmetric Maze          | 33x25 | s=2032 | asymmetric | labyrinth        | ore=15392  |) Tj T*
+(     rock=43.9% | m=12  | o=24) Tj T*
+(x121  | Asymmetric Bridge        | 38x26 | s=2033 | asymmetric | choke_bridge     | ore=19785  |) Tj T*
+(     rock=27.7% | m=23  | o=49) Tj T*
+(x122  | Asymmetric Islands       | 36x28 | s=2034 | asymmetric | islands          | ore=21096  |) Tj T*
+(     rock=68.1% | m=5   | o=27) Tj T*
+(x123  | Asymmetric Swamp         | 34x26 | s=2035 | asymmetric | oil_swamp        | ore=17855  |) Tj T*
+(     rock=26.6% | m=14  | o=263) Tj T*
+(x124  | Asymmetric Minefield     | 36x26 | s=2036 | asymmetric | minefield        | ore=19137  |) Tj T*
+(     rock=27.4% | m=71  | o=32) Tj T*
+(x125  | Asymmetric Nexus         | 38x28 | s=2037 | asymmetric | portal_nexus     | ore=23048  |) Tj T*
+(     rock=17.8% | m=33  | o=74) Tj T*
+(x126  | Asymmetric Gold Rush     | 36x28 | s=2038 | asymmetric | ore_rush         | ore=62040  |) Tj T*
+(     rock=24.1% | m=14  | o=76) Tj T*
+(x127  | Asymmetric Scarcity      | 30x24 | s=2039 | asymmetric | ore_scarcity     | ore=4683   |) Tj T*
+(     rock=21.7% | m=10  | o=46) Tj T*
+(x128  | Asymmetric Marathon      | 52x32 | s=2040 | asymmetric | marathon         | ore=34092  |) Tj T*
+(     rock=19.3% | m=48  | o=115) Tj T*
+ET
+BT
+/F1 8 Tf
+42 26 Td (Page 6 of 6) Tj
+ET
+endstream
+endobj
+16 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 15 0 R >>
+endobj
+xref
+0 17
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000155 00000 n 
+0000000223 00000 n 
+0000000298 00000 n 
+0000002541 00000 n 
+0000002677 00000 n 
+0000004525 00000 n 
+0000004661 00000 n 
+0000009467 00000 n 
+0000009604 00000 n 
+0000014416 00000 n 
+0000014554 00000 n 
+0000019363 00000 n 
+0000019501 00000 n 
+0000024359 00000 n 
+trailer
+<< /Size 17 /Root 1 0 R >>
+startxref
+24497
+%%EOF

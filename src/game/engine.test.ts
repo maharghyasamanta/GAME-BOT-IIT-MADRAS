@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
-import { UNO_V5_PY_SOURCE } from './botSource';
+import { IGRIS_PY_SOURCE, LEGEND3_PY_SOURCE, UNO_V5_PY_SOURCE } from './botSource';
 import { createBotController } from './bots';
 import { BotController, BotPerception, GameEngine, MatchSession, runMatch } from './engine';
 import { generateMap } from './mapGen';
@@ -693,15 +693,17 @@ test('4-player matches respect custom max_turns configuration', () => {
   assert.ok(rLong.turns[rLong.turns.length - 1].turn > 300);
 });
 
-test('IgrisBot adaptive vanguard defeats benchmark opponents and executes tactical retreats', () => {
+test('IgrisBot Adaptive Vanguard defeats Starter Python+, Conquest Heuristic, UNO v5, and APEX', () => {
   for (const mapId of ['m01', 'm06', 'm09']) {
     const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
     const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
-    const res = runMatch(spec.id, cfg, spec.seed, [
-      createBotController('igris'),
-      createBotController('starter_python_plus'),
-    ]);
-    assert.equal(res.winner, 0, `${mapId}: Igris should defeat Starter Python`);
+    for (const opponent of ['starter_python_plus', 'uno_v5', 'apex_bot'] as const) {
+      const res = runMatch(spec.id, cfg, spec.seed, [
+        createBotController('igris'),
+        createBotController(opponent),
+      ]);
+      assert.equal(res.winner, 0, `${mapId}: Igris should defeat ${opponent}`);
+    }
   }
 
   // Deterministic replay & win against Conquest Heuristic
@@ -718,8 +720,11 @@ test('IgrisBot adaptive vanguard defeats benchmark opponents and executes tactic
   assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
   assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
   assert.equal(r1.winner, 0, 'm06: Igris should defeat Conquest Heuristic');
+  assert.equal(r1.finalPlayers[0].levels.ARMOR, 3, 'm06: Igris must reach ARMOR Lv.3');
+  assert.equal(r1.finalPlayers[0].levels.WEAPON, 3, 'm06: Igris must reach WEAPON Lv.3');
+});
 
-  // Low-HP tactical retreat test
+test('IgrisBot upgrades ARMOR Lv.3 under combat loss danger and retreats low-HP knights', () => {
   const cfg = createDefaultConfig({ width: 12, height: 12 });
   const N = 144;
   const view: BotPerception = {
@@ -736,13 +741,16 @@ test('IgrisBot adaptive vanguard defeats benchmark opponents and executes tactic
     ],
     players: [
       { bank: 700, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 2, WEAPON: 0, SENSOR: 0 } },
-      { bank: 300, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 1, WEAPON: 0, SENSOR: 0 } },
+      { bank: 300, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 1, WEAPON: 2, SENSOR: 0 } },
     ],
     myRovers: [
-      { id: 1, owner: 0, x: 5, y: 5, hp: 30, maxHp: 180, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
-      { id: 2, owner: 0, x: 2, y: 2, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
-      { id: 3, owner: 0, x: 2, y: 3, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
-      { id: 4, owner: 0, x: 3, y: 2, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      // At ARMOR Lv.2, STANDARD maxHp = 180. Two engaged injured rovers trigger loss-reactive ARMOR Lv.3;
+      // Rover 1 (25 HP < 34% & <= 1.6x enemy WEAPON=2 threat) retreats toward vault (1,1)
+      { id: 1, owner: 0, x: 5, y: 5, hp: 25, maxHp: 180, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 2, owner: 0, x: 4, y: 3, hp: 80, maxHp: 180, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 3, owner: 0, x: 2, y: 2, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 2, y: 3, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 5, owner: 0, x: 3, y: 2, hp: 180, maxHp: 180, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
     ],
     enemies: [
       { id: 99, owner: 1, x: 5, y: 4, hp: 100, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
@@ -761,11 +769,137 @@ test('IgrisBot adaptive vanguard defeats benchmark opponents and executes tactic
   };
 
   const dec = createBotController('igris').decide(view);
+  assert.equal(dec.upgrade, 'ARMOR', 'Igris with ARMOR Lv.2, 700 bank, and engaged injured rovers must prioritize ARMOR Lv.3');
   const r1Act = dec.acts.get(1);
-  assert.ok(r1Act && (r1Act.kind === 'M' || r1Act.kind === 'A'), 'Low-HP rover should take defensive or retreat action');
+  assert.ok(r1Act && r1Act.kind === 'M' && (r1Act.dir === 2 || r1Act.dir === 3), 'Low-HP STANDARD (<30% of maxHp) must retreat toward vault (1,1)');
 });
 
+test('IgrisBot allocates upgrades dynamically across WEAPON, SENSOR, and CARGO by win condition', () => {
+  const N = 144;
 
+  // 1) WEAPON next in fighting plan with 6 rovers and ARMOR Lv.1
+  const cfgWeapon = createDefaultConfig({ width: 12, height: 12 });
+  const decWeapon = createBotController('igris').decide({
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 40,
+    config: cfgWeapon,
+    vaults: [[1, 1], [10, 10]],
+    players: [
+      { bank: 260, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 1, WEAPON: 0, SENSOR: 0 } },
+      { bank: 200, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 2, WEAPON: 2, SENSOR: 0 } },
+    ],
+    myRovers: [
+      { id: 1, owner: 0, x: 2, y: 2, hp: 100, maxHp: 140, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 2, owner: 0, x: 2, y: 3, hp: 100, maxHp: 140, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 3, owner: 0, x: 3, y: 2, hp: 100, maxHp: 140, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 5, y: 5, hp: 140, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 5, owner: 0, x: 5, y: 6, hp: 140, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 6, owner: 0, x: 6, y: 5, hp: 140, maxHp: 140, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [],
+    visibleMask: new Uint8Array(N).fill(1),
+    sensedMask: new Uint8Array(N).fill(1),
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock: new Uint8Array(N),
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt: new Int32Array(N).fill(-1),
+    portals: [],
+  });
+  assert.equal(decWeapon.upgrade, 'WEAPON', 'Igris should invest in WEAPON when out-teched with 6 rovers');
+
+  // 2) SENSOR post-Combat Lv.3 when fog/hazards require vision with >= 9 rovers
+  const cfgSensor = createDefaultConfig({ width: 12, height: 12, hazard_pct: 5 });
+  const visFog = new Uint8Array(N);
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) visFog[y * 12 + x] = 1;
+  const decSensor = createBotController('igris').decide({
+    me: 0,
+    playersCount: 2,
+    width: 12,
+    height: 12,
+    maxTurns: 300,
+    turn: 70,
+    config: cfgSensor,
+    vaults: [[1, 1], [10, 10]],
+    players: [
+      { bank: 500, alive: true, levels: { CARGO: 3, DRILL: 3, ARMOR: 3, WEAPON: 3, SENSOR: 0 } },
+      { bank: 200, alive: true, levels: { CARGO: 0, DRILL: 0, ARMOR: 1, WEAPON: 0, SENSOR: 1 } },
+    ],
+    myRovers: [
+      { id: 1, owner: 0, x: 2, y: 2, hp: 200, maxHp: 220, cargo: 0, maxCargo: 266, cls: 'MINER', stuck: false },
+      { id: 2, owner: 0, x: 2, y: 3, hp: 200, maxHp: 220, cargo: 0, maxCargo: 266, cls: 'MINER', stuck: false },
+      { id: 3, owner: 0, x: 3, y: 2, hp: 200, maxHp: 220, cargo: 0, maxCargo: 266, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 3, y: 3, hp: 220, maxHp: 220, cargo: 0, maxCargo: 114, cls: 'STANDARD', stuck: false },
+      { id: 5, owner: 0, x: 3, y: 4, hp: 220, maxHp: 220, cargo: 0, maxCargo: 114, cls: 'STANDARD', stuck: false },
+      { id: 6, owner: 0, x: 4, y: 3, hp: 220, maxHp: 220, cargo: 0, maxCargo: 114, cls: 'STANDARD', stuck: false },
+      { id: 7, owner: 0, x: 4, y: 4, hp: 220, maxHp: 220, cargo: 0, maxCargo: 114, cls: 'STANDARD', stuck: false },
+      { id: 8, owner: 0, x: 1, y: 2, hp: 220, maxHp: 220, cargo: 0, maxCargo: 114, cls: 'STANDARD', stuck: false },
+      { id: 9, owner: 0, x: 2, y: 1, hp: 220, maxHp: 220, cargo: 0, maxCargo: 114, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [],
+    visibleMask: visFog,
+    sensedMask: visFog,
+    revealedHazards: new Uint8Array(N),
+    portalKnown: new Uint8Array(0),
+    rock: new Uint8Array(N),
+    hazard: new Uint8Array(N),
+    oil: new Uint8Array(N),
+    ore: new Int32Array(N),
+    coins: new Int32Array(N),
+    portalAt: new Int32Array(N).fill(-1),
+    portals: [],
+  });
+  assert.equal(decSensor.upgrade, 'SENSOR', 'Igris should select SENSOR when >=9 rovers and fog/hazards require vision');
+
+  // 3) CARGO Lv.1 on peaceful rich ore economy opener with >= 6 rovers
+  const N24 = 24 * 24;
+  const farOre = new Int32Array(N24);
+  farOre[9 * 24 + 8] = 600;
+  farOre[8 * 24 + 9] = 600;
+  farOre[9 * 24 + 9] = 600;
+  const decCargo = createBotController('igris').decide({
+    me: 0,
+    playersCount: 2,
+    width: 24,
+    height: 24,
+    maxTurns: 300,
+    turn: 20,
+    config: createDefaultConfig({ width: 24, height: 24 }),
+    vaults: [[1, 1], [22, 22]],
+    players: [
+      { bank: 400, alive: true, levels: { CARGO: 0, DRILL: 1, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+      { bank: 100, alive: true, levels: { CARGO: 1, DRILL: 0, ARMOR: 0, WEAPON: 0, SENSOR: 0 } },
+    ],
+    myRovers: [
+      { id: 1, owner: 0, x: 2, y: 2, hp: 100, maxHp: 100, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 2, owner: 0, x: 2, y: 3, hp: 100, maxHp: 100, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 3, owner: 0, x: 3, y: 2, hp: 100, maxHp: 100, cargo: 0, maxCargo: 140, cls: 'MINER', stuck: false },
+      { id: 4, owner: 0, x: 3, y: 3, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 5, owner: 0, x: 4, y: 3, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+      { id: 6, owner: 0, x: 3, y: 4, hp: 100, maxHp: 100, cargo: 0, maxCargo: 60, cls: 'STANDARD', stuck: false },
+    ],
+    enemies: [],
+    visibleMask: new Uint8Array(N24).fill(1),
+    sensedMask: new Uint8Array(N24).fill(1),
+    revealedHazards: new Uint8Array(N24),
+    portalKnown: new Uint8Array(0),
+    rock: new Uint8Array(N24),
+    hazard: new Uint8Array(N24),
+    oil: new Uint8Array(N24),
+    ore: farOre,
+    coins: new Int32Array(N24),
+    portalAt: new Int32Array(N24).fill(-1),
+    portals: [],
+  });
+  assert.equal(decCargo.upgrade, 'CARGO', 'Igris should select CARGO on peaceful rich ore opener with >=6 rovers');
+});
 
 import {
   aggregateStandings,
@@ -777,10 +911,10 @@ import { BotProfileId } from './types';
 test('tournamentRunner aggregates 2P and 4P map results, skips snapshot allocation, and exports valid CSV', () => {
   const subset = TOURNAMENT_MAPS.slice(0, 3); // m01, m02, m03
   const labels: Record<BotProfileId, string> = {
-    legend_3: 'Legend 3.0',
     igris: 'Igris',
     legend: 'Legend',
     legend_2: 'Legend 2.0',
+    legend_3: 'Legend 3.0',
     conquest_heuristic: 'Conquest Heuristic',
     starter_python_plus: 'Starter Python+',
     starter_python: 'Starter Python',
@@ -932,7 +1066,7 @@ test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 
     ].join('\n') + '\n';
   };
 
-  const normalizeDecisions = (dec: { acts: Map<number, { kind: string; dir?: number; target?: number }>; spawn: string | null; upgrade: string | null }) => {
+    const normalizeDecisions = (dec: { acts: Map<number, { kind: string; dir?: number; target?: number; amount?: number }>; spawn: string | null; upgrade: string | null }) => {
     const acts = [...dec.acts.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([id, act]) => [id, act]);
@@ -942,7 +1076,7 @@ test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 
   const parsePythonLine = (line: string) => {
     const parts = line.split(';').filter(Boolean);
     const turn = Number(parts[0]);
-    const acts = new Map<number, { kind: string; dir?: number; target?: number }>();
+    const acts = new Map<number, { kind: string; dir?: number; target?: number; amount?: number }>();
     let spawn: string | null = null;
     let upgrade: string | null = null;
     const dirMap: Record<string, number> = { N: 0, E: 1, S: 2, W: 3 };
@@ -953,24 +1087,36 @@ test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 
       else if (op === 'U') upgrade = tok[1];
       else if (op === 'M') acts.set(Number(tok[1]), { kind: 'M', dir: dirMap[tok[2]] });
       else if (op === 'A') acts.set(Number(tok[1]), { kind: 'A', target: Number(tok[2]) });
-      else if (op === 'T') acts.set(Number(tok[1]), { kind: 'T', target: Number(tok[2]) });
+      else if (op === 'T') {
+        const act: { kind: string; target?: number; amount?: number } = { kind: 'T', target: Number(tok[2]) };
+        if (tok[3] !== undefined) act.amount = Number(tok[3]);
+        acts.set(Number(tok[1]), act);
+      }
       else if (op === 'X') acts.set(Number(tok[1]), { kind: 'X' });
       else if (op === 'R') acts.set(Number(tok[1]), { kind: 'R' });
     }
     return { turn, dec: { acts, spawn, upgrade } };
   };
 
-  const verifyParity = (mapIdx: number, playersCount: number, seat: number, botIds: BotProfileId[], maxTurns: number) => {
+  const verifyParity = (
+    botId: BotProfileId,
+    pyScript: string,
+    mapIdx: number,
+    playersCount: number,
+    seat: number,
+    botIds: BotProfileId[],
+    maxTurns: number
+  ) => {
     const spec = TOURNAMENT_MAPS[mapIdx];
     const cfg = createDefaultConfig({ width: spec.width, height: spec.height, max_turns: maxTurns });
-    const realBot = createBotController('uno_v5');
+    const realBot = createBotController(botId);
     const transcript: string[] = [];
     const expected: Array<{ turn: number; serialized: string }> = [];
     let initialized = false;
 
     const spyBot: BotController = {
-      id: 'uno_v5',
-      name: 'UNO v5 Spy',
+      id: botId,
+      name: `${botId} Spy`,
       decide(view) {
         if (!initialized) {
           transcript.push(formatInit(view));
@@ -986,13 +1132,13 @@ test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 
     const bots = botIds.map((id, idx) => (idx === seat ? spyBot : createBotController(id)));
     runMatch(spec.id, cfg, spec.seed, bots);
 
-    const stdout = execFileSync('python3', ['src/game/bots/KULDEEP/uno_v5.py'], {
+    const stdout = execFileSync('python3', [pyScript], {
       input: transcript.join(''),
       encoding: 'utf8',
     });
     const outLines = stdout.trim().split(/\r?\n/);
     assert.equal(outLines[0], 'READY');
-    assert.equal(outLines.length - 1, expected.length, 'Turn count mismatch between TS and Python UNO v5');
+    assert.equal(outLines.length - 1, expected.length, `Turn count mismatch between TS and Python (${botId})`);
 
     for (let i = 0; i < expected.length; i++) {
       const parsed = parsePythonLine(outLines[i + 1]);
@@ -1000,29 +1146,70 @@ test('Python uno_v5.py matches UNO v5 TypeScript bot decisions turn-for-turn on 
       assert.equal(
         normalizeDecisions(parsed.dec),
         expected[i].serialized,
-        `Decision mismatch on turn ${expected[i].turn} (${spec.id}, ${playersCount}P)`
+        `Decision mismatch on ${botId} turn ${expected[i].turn} (${spec.id}, ${playersCount}P)`
       );
     }
   };
 
-  // Full 300-turn 2P parity on m01 and 80-turn 4P parity on m09
-  verifyParity(0, 2, 0, ['uno_v5', 'starter_python'], 300);
-  verifyParity(8, 4, 2, ['uno_v3', 'uno_v4', 'uno_v5', 'apex_bot'], 80);
+  // Full 300-turn 2P parity on m01 and 80-turn 4P parity on m09 for UNO v5, Legend 3.0, and Igris
+  verifyParity('uno_v5', 'src/game/bots/KULDEEP/uno_v5.py', 0, 2, 0, ['uno_v5', 'starter_python'], 300);
+  verifyParity('uno_v5', 'src/game/bots/KULDEEP/uno_v5.py', 8, 4, 2, ['uno_v3', 'uno_v4', 'uno_v5', 'apex_bot'], 80);
+  verifyParity('legend_3', 'src/game/bots/MAHARGHYA/legend3.py', 0, 2, 0, ['legend_3', 'starter_python'], 300);
+  verifyParity('legend_3', 'src/game/bots/MAHARGHYA/legend3.py', 8, 4, 2, ['uno_v5', 'igris', 'legend_3', 'apex_bot'], 80);
+  verifyParity('igris', 'src/game/bots/MAHARGHYA/igris.py', 0, 2, 0, ['igris', 'starter_python'], 300);
+  verifyParity('igris', 'src/game/bots/MAHARGHYA/igris.py', 8, 4, 1, ['legend_3', 'igris', 'uno_v5', 'apex_bot'], 80);
 });
 
-test('createZipBytes produces valid archive with top-level bot.cmd and uno_v5.py executable by Python zipfile', () => {
-  const zipBytes = createZipBytes([
-    { name: 'bot.cmd', content: 'python3 uno_v5.py\n', mode: 0o100755 },
-    { name: 'uno_v5.py', content: UNO_V5_PY_SOURCE, mode: 0o100755 },
-  ]);
+test('Legend 3.0 defeats Starter Python+, Conquest Heuristic, APEX, and UNO v5 with deterministic replays', () => {
+  for (const mapId of ['m01', 'm06', 'm09']) {
+    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    for (const opponent of ['starter_python_plus', 'conquest_heuristic', 'apex_bot'] as const) {
+      const r1 = runMatch(spec.id, cfg, spec.seed, [
+        createBotController('legend_3'),
+        createBotController(opponent),
+      ]);
+      const r2 = runMatch(spec.id, cfg, spec.seed, [
+        createBotController('legend_3'),
+        createBotController(opponent),
+      ]);
+      assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+      assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+      assert.equal(r1.winner, 0, `${mapId}: Legend 3.0 should defeat ${opponent}`);
+    }
+  }
+  for (const mapId of ['m01', 'm09']) {
+    const spec = TOURNAMENT_MAPS.find((m) => m.id === mapId)!;
+    const cfg = createDefaultConfig({ width: spec.width, height: spec.height });
+    const res = runMatch(spec.id, cfg, spec.seed, [
+      createBotController('legend_3'),
+      createBotController('uno_v5'),
+    ]);
+    assert.equal(res.winner, 0, `${mapId}: Legend 3.0 should defeat uno_v5`);
+  }
+});
 
-  const pyVerifier = `
+test('createZipBytes produces valid archives for legend3.py, igris.py, and uno_v5.py executable by Python zipfile', () => {
+  const bundles: Array<{ file: string; source: string }> = [
+    { file: 'legend3.py', source: LEGEND3_PY_SOURCE },
+    { file: 'igris.py', source: IGRIS_PY_SOURCE },
+    { file: 'uno_v5.py', source: UNO_V5_PY_SOURCE },
+  ];
+
+  for (const { file, source } of bundles) {
+    const zipBytes = createZipBytes([
+      { name: 'bot.cmd', content: `python3 ${file}\n`, mode: 0o100755 },
+      { name: file, content: source, mode: 0o100755 },
+    ]);
+
+    const pyVerifier = `
 import io, subprocess, sys, tempfile, zipfile
+expected_file = ${JSON.stringify(file)}
 data = sys.stdin.buffer.read()
 with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
     assert zf.testzip() is None, "CRC check failed"
     names = zf.namelist()
-    assert names == ["bot.cmd", "uno_v5.py"], names
+    assert names == ["bot.cmd", expected_file], names
     with tempfile.TemporaryDirectory() as d:
         zf.extractall(d)
         cmd = open(f"{d}/bot.cmd", "r", encoding="utf-8").read().strip().split()
@@ -1043,9 +1230,10 @@ with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
         assert proc.stdout.strip() == "READY", proc.stdout
 print("ZIP_OK")
 `;
-  const out = execFileSync('python3', ['-c', pyVerifier], {
-    input: Buffer.from(zipBytes),
-    encoding: 'utf8',
-  });
-  assert.equal(out.trim(), 'ZIP_OK');
+    const out = execFileSync('python3', ['-c', pyVerifier], {
+      input: Buffer.from(zipBytes),
+      encoding: 'utf8',
+    });
+    assert.equal(out.trim(), 'ZIP_OK', `ZIP execution failed for ${file}`);
+  }
 });
