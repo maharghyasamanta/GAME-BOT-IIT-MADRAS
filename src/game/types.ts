@@ -52,12 +52,13 @@ export type MapArchetype =
   | 'asymmetric_chaos'
   | 'crossroads'
   | 'spiral'
-  | 'checker_pillars';
+  | 'checker_pillars'
+  | 'floating_portals';
 
 export interface TournamentMapSpec {
   id: string;
   name?: string;
-  category?: 'official' | 'symmetric' | 'asymmetric';
+  category?: 'official' | 'symmetric' | 'asymmetric' | 'advance';
   symmetry?: MapSymmetry;
   archetype?: MapArchetype;
   width: number;

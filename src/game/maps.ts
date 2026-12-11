@@ -47,6 +47,7 @@ export const ARCHETYPE_LABELS: Record<MapArchetype, string> = {
   crossroads: 'Crossroads',
   spiral: 'Spiral Arena',
   checker_pillars: 'Pillar Ruins',
+  floating_portals: 'Floating Portals',
 };
 
 export const SYMMETRY_LABELS: Record<MapSymmetry, string> = {
@@ -335,7 +336,67 @@ export const EXTENDED_1V1_MAPS: TournamentMapSpec[] = BLUEPRINTS.map((bp) => {
   };
 });
 
-export const ALL_MAPS: TournamentMapSpec[] = [...TOURNAMENT_MAPS, ...EXTENDED_1V1_MAPS];
+const ADVANCE_BLUEPRINTS: ExtendedBlueprint[] = [
+  // === ADVANCE MAPS: 20 FLOATING PORTAL MAPS (a01–a20) ===
+  { id: 'a01', name: 'Sky Nexus Prime', symmetry: 'rotational', archetype: 'floating_portals', width: 36, height: 26, seed: 3000, overrides: { portal_pairs: 4, ore_clusters: 8, ore_peak: 155 } },
+  { id: 'a02', name: 'Mirror Cloud Atolls', symmetry: 'horizontal', archetype: 'floating_portals', width: 40, height: 26, seed: 3005, overrides: { portal_pairs: 4, ore_clusters: 8, ore_peak: 150 } },
+  { id: 'a03', name: 'Vertical Rift Isles', symmetry: 'vertical', archetype: 'floating_portals', width: 26, height: 40, seed: 3010, overrides: { portal_pairs: 4, ore_clusters: 8, ore_peak: 150 } },
+  { id: 'a04', name: 'Diagonal Drift Core', symmetry: 'diagonal', archetype: 'floating_portals', width: 32, height: 32, seed: 3015, overrides: { portal_pairs: 4, ore_clusters: 8, ore_peak: 160 } },
+  { id: 'a05', name: 'Stepping-Stone Chain', symmetry: 'rotational', archetype: 'floating_portals', width: 38, height: 28, seed: 3001, overrides: { portal_pairs: 5, ore_clusters: 9, ore_peak: 155 } },
+  { id: 'a06', name: 'East-West Relay Isles', symmetry: 'horizontal', archetype: 'floating_portals', width: 42, height: 26, seed: 3006, overrides: { portal_pairs: 5, ore_clusters: 9, ore_peak: 150 } },
+  { id: 'a07', name: 'North-South Relay Isles', symmetry: 'vertical', archetype: 'floating_portals', width: 26, height: 42, seed: 3011, overrides: { portal_pairs: 5, ore_clusters: 9, ore_peak: 150 } },
+  { id: 'a08', name: 'Quad Corner Archipelago', symmetry: 'quad', archetype: 'floating_portals', width: 36, height: 36, seed: 3016, overrides: { portal_pairs: 6, ore_clusters: 10, ore_peak: 165 } },
+  { id: 'a09', name: 'Orbital Warp Ring', symmetry: 'rotational', archetype: 'floating_portals', width: 38, height: 30, seed: 3002, overrides: { portal_pairs: 5, ore_clusters: 9, ore_peak: 160 } },
+  { id: 'a10', name: 'Twin Sanctuary Fronts', symmetry: 'horizontal', archetype: 'floating_portals', width: 40, height: 28, seed: 3003, overrides: { portal_pairs: 5, ore_clusters: 9, ore_peak: 165 } },
+  { id: 'a11', name: 'Quad Halo Sanctums', symmetry: 'quad', archetype: 'floating_portals', width: 38, height: 38, seed: 3008, overrides: { portal_pairs: 6, ore_clusters: 10, ore_peak: 170 } },
+  { id: 'a12', name: 'Sky-Grid Citadel', symmetry: 'rotational', archetype: 'floating_portals', width: 44, height: 28, seed: 3004, overrides: { portal_pairs: 6, ore_clusters: 11, ore_peak: 160 } },
+  { id: 'a13', name: 'Spire Platforms Tall', symmetry: 'vertical', archetype: 'floating_portals', width: 28, height: 44, seed: 3009, overrides: { portal_pairs: 6, ore_clusters: 11, ore_peak: 160 } },
+  { id: 'a14', name: 'Grand Astral Archipelago', symmetry: 'rotational', archetype: 'floating_portals', width: 48, height: 32, seed: 3014, overrides: { portal_pairs: 7, ore_clusters: 13, ore_peak: 175 } },
+  { id: 'a15', name: 'Tar-Slick Floating Reef', symmetry: 'rotational', archetype: 'floating_portals', width: 36, height: 28, seed: 3012, overrides: { portal_pairs: 5, oil_pct: 14, ore_clusters: 8, ore_peak: 165 } },
+  { id: 'a16', name: 'Minefield Sky Bastions', symmetry: 'horizontal', archetype: 'floating_portals', width: 38, height: 28, seed: 3013, overrides: { portal_pairs: 5, hazard_pct: 11, ore_clusters: 9, ore_peak: 175 } },
+  { id: 'a17', name: 'El Dorado Sky Vaults', symmetry: 'diagonal', archetype: 'floating_portals', width: 34, height: 34, seed: 3017, overrides: { portal_pairs: 5, ore_clusters: 12, ore_peak: 245 } },
+  { id: 'a18', name: 'Pocket Rift Duel', symmetry: 'rotational', archetype: 'floating_portals', width: 24, height: 20, seed: 3018, overrides: { portal_pairs: 3, ore_clusters: 5, ore_peak: 145 } },
+  { id: 'a19', name: 'Shattered Drift Asym', symmetry: 'asymmetric', archetype: 'floating_portals', width: 36, height: 28, seed: 3019, overrides: { portal_pairs: 5, ore_clusters: 9, ore_peak: 160 } },
+  { id: 'a20', name: 'Fractured Horizon Asym', symmetry: 'asymmetric', archetype: 'floating_portals', width: 42, height: 30, seed: 3020, overrides: { portal_pairs: 6, ore_clusters: 11, ore_peak: 170 } },
+];
+
+const ADVANCE_METRICS: Record<string, { ore: number; rock_pct: number; mines: number; oil: number }> = {
+  a01: { ore: 38302, rock_pct: 61.1, mines: 12, oil: 10 }, a02: { ore: 31591, rock_pct: 67.5, mines: 8, oil: 12 },
+  a03: { ore: 41124, rock_pct: 61.3, mines: 20, oil: 18 }, a04: { ore: 36533, rock_pct: 66.7, mines: 12, oil: 20 },
+  a05: { ore: 28668, rock_pct: 79.3, mines: 4, oil: 10 }, a06: { ore: 28366, rock_pct: 75.5, mines: 2, oil: 10 },
+  a07: { ore: 34350, rock_pct: 72.2, mines: 2, oil: 24 }, a08: { ore: 92210, rock_pct: 58.6, mines: 0, oil: 4 },
+  a09: { ore: 45561, rock_pct: 63.5, mines: 14, oil: 14 }, a10: { ore: 33811, rock_pct: 78.8, mines: 4, oil: 12 },
+  a11: { ore: 74664, rock_pct: 73.1, mines: 8, oil: 28 }, a12: { ore: 45398, rock_pct: 54.5, mines: 16, oil: 18 },
+  a13: { ore: 39226, rock_pct: 71.6, mines: 4, oil: 4 }, a14: { ore: 60590, rock_pct: 55.5, mines: 16, oil: 24 },
+  a15: { ore: 37992, rock_pct: 61.7, mines: 0, oil: 62 }, a16: { ore: 28786, rock_pct: 80.5, mines: 12, oil: 4 },
+  a17: { ore: 64244, rock_pct: 72.4, mines: 6, oil: 19 }, a18: { ore: 13765, rock_pct: 74.2, mines: 4, oil: 0 },
+  a19: { ore: 41387, rock_pct: 61.5, mines: 16, oil: 14 }, a20: { ore: 42581, rock_pct: 68, mines: 14, oil: 30 },
+};
+
+export const ADVANCE_MAPS: TournamentMapSpec[] = ADVANCE_BLUEPRINTS.map((bp) => {
+  const m = ADVANCE_METRICS[bp.id];
+  return {
+    id: bp.id,
+    name: bp.name,
+    category: 'advance',
+    symmetry: bp.symmetry,
+    archetype: bp.archetype,
+    width: bp.width,
+    height: bp.height,
+    seed: bp.seed,
+    ore: m.ore,
+    rock_pct: m.rock_pct,
+    mines: m.mines,
+    oil: m.oil,
+    configOverrides: {
+      symmetry: bp.symmetry,
+      archetype: bp.archetype,
+      ...bp.overrides,
+    },
+  };
+});
+
+export const ALL_MAPS: TournamentMapSpec[] = [...TOURNAMENT_MAPS, ...EXTENDED_1V1_MAPS, ...ADVANCE_MAPS];
 
 export function buildConfigForSpec(spec: TournamentMapSpec, extraOverrides?: Partial<GameConfig>): GameConfig {
   return createDefaultConfig({

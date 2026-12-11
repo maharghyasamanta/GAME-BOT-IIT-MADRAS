@@ -4,8 +4,8 @@ import test from 'node:test';
 import { IGRIS_PY_SOURCE, LEGEND3_PY_SOURCE, UNO_V5_PY_SOURCE } from './botSource';
 import { createBotController } from './bots';
 import { BotController, BotPerception, GameEngine, MatchSession, runMatch } from './engine';
-import { generateMap } from './mapGen';
-import { createDefaultConfig, TOURNAMENT_MAPS } from './maps';
+import { DX, DY, generateMap } from './mapGen';
+import { ADVANCE_MAPS, ALL_MAPS, buildConfigForSpec, createDefaultConfig, TOURNAMENT_MAPS } from './maps';
 import { createZipBytes } from './zip';
 
 test('SplitMix64 map generator matches all 20 official tournament map metrics exactly', () => {
@@ -1237,3 +1237,116 @@ print("ZIP_OK")
     assert.equal(out.trim(), 'ZIP_OK', `ZIP execution failed for ${file}`);
   }
 });
+
+test('All 20 Advance Floating Portal maps generate disconnected floating islands linked exclusively by portals', () => {
+  assert.equal(ADVANCE_MAPS.length, 20);
+  for (const spec of ADVANCE_MAPS) {
+    assert.equal(spec.category, 'advance', `${spec.id} must be under advance category`);
+    assert.equal(spec.archetype, 'floating_portals', `${spec.id} must use floating_portals archetype`);
+    assert.ok(ALL_MAPS.some((m) => m.id === spec.id), `${spec.id} must be registered in ALL_MAPS`);
+
+    const cfg = buildConfigForSpec(spec);
+    for (const players of [2, 4] as const) {
+      const m = generateMap(cfg, players, spec.seed);
+      assert.equal(m.sites.length, players, `${spec.id} (${players}P) vault count`);
+      assert.ok(m.portals.length >= 2, `${spec.id} (${players}P) must have >= 2 portal pairs`);
+
+      if (players === 2) {
+        assert.equal(m.totalOre, spec.ore, `${spec.id} ore mismatch`);
+        assert.equal(m.mineCount, spec.mines, `${spec.id} mines mismatch`);
+        assert.equal(m.oilCount, spec.oil, `${spec.id} oil mismatch`);
+        assert.equal(m.rockPct, spec.rock_pct, `${spec.id} rock_pct mismatch`);
+      }
+
+      const W = m.width;
+      const H = m.height;
+      const N = W * H;
+      const idx = (x: number, y: number) => y * W + x;
+
+      // 1) Land-only BFS from vault 0 must NOT reach any other player's vault (true floating islands)
+      const landSeen = new Uint8Array(N);
+      const s0 = idx(m.sites[0][0], m.sites[0][1]);
+      const lq = [s0];
+      landSeen[s0] = 1;
+      for (let h = 0; h < lq.length; h++) {
+        const c = lq[h];
+        const x = c % W;
+        const y = Math.trunc(c / W);
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H) {
+            const ni = idx(nx, ny);
+            if (!m.rock[ni] && !landSeen[ni]) {
+              landSeen[ni] = 1;
+              lq.push(ni);
+            }
+          }
+        }
+      }
+      for (let p = 1; p < players; p++) {
+        const sp = idx(m.sites[p][0], m.sites[p][1]);
+        assert.equal(landSeen[sp], 0, `${spec.id} (${players}P): vault ${p} must be separated by rock from vault 0`);
+      }
+
+      // 2) Portal-aware BFS from vault 0 must reach every vault and every open tile
+      const portalSeen = new Uint8Array(N);
+      const pq = [s0];
+      portalSeen[s0] = 1;
+      for (let h = 0; h < pq.length; h++) {
+        const c = pq[h];
+        const x = c % W;
+        const y = Math.trunc(c / W);
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H) {
+            const ni = idx(nx, ny);
+            if (!m.rock[ni] && !portalSeen[ni]) {
+              portalSeen[ni] = 1;
+              pq.push(ni);
+            }
+          }
+        }
+        const pIdx = m.portalAt[c];
+        if (pIdx >= 0) {
+          const [pa, pb] = m.portals[pIdx];
+          const dst = pa === c ? pb : pa;
+          if (!m.rock[dst] && !portalSeen[dst]) {
+            portalSeen[dst] = 1;
+            pq.push(dst);
+          }
+        }
+      }
+      for (let p = 0; p < players; p++) {
+        const sp = idx(m.sites[p][0], m.sites[p][1]);
+        assert.equal(portalSeen[sp], 1, `${spec.id} (${players}P): vault ${p} must be reachable via portals`);
+      }
+      for (let i = 0; i < N; i++) {
+        if (!m.rock[i]) {
+          assert.equal(portalSeen[i], 1, `${spec.id} (${players}P): open cell ${i} must be reachable via portals`);
+        }
+      }
+    }
+  }
+
+  // Verify live match execution triggers real portal warps & deterministic replays
+  const a01 = ADVANCE_MAPS[0];
+  const cfg = buildConfigForSpec(a01);
+  const r1 = runMatch(a01.id, cfg, a01.seed, [
+    createBotController('legend_3'),
+    createBotController('igris'),
+  ]);
+  const r2 = runMatch(a01.id, cfg, a01.seed, [
+    createBotController('legend_3'),
+    createBotController('igris'),
+  ]);
+  assert.equal(r1.finalPlayers[0].bank, r2.finalPlayers[0].bank);
+  assert.equal(r1.finalPlayers[1].bank, r2.finalPlayers[1].bank);
+  const warpCount = r1.turns.reduce(
+    (sum, t) => sum + t.events.filter((ev) => ev.type === 'warp').length,
+    0
+  );
+  assert.ok(warpCount > 20, `Expected active portal traversal on ${a01.id}, got ${warpCount} warps`);
+});
+

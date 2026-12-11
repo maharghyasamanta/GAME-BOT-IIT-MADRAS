@@ -3,7 +3,7 @@ import { ArrowLeftRight, ArrowUpDown, Download, Eye, Play, RotateCcw, Square } f
 import { TEAM_COLORS } from './ArenaCanvas';
 import { BOT_PROFILES } from '../game/bots';
 import { MatchSession } from '../game/engine';
-import { ALL_MAPS, EXTENDED_1V1_MAPS, TOURNAMENT_MAPS } from '../game/maps';
+import { ADVANCE_MAPS, ALL_MAPS, EXTENDED_1V1_MAPS, TOURNAMENT_MAPS } from '../game/maps';
 import {
   MapBattleSummary,
   aggregateStandings,
@@ -26,7 +26,7 @@ interface AllMapsBattlesViewProps {
 
 type SortKey = 'mapId' | 'winner' | 'turns' | 'p0' | 'p1' | 'p2' | 'p3';
 type OutcomeFilter = 'all' | 'ties' | 'p0' | 'p1' | 'p2' | 'p3';
-type MapPoolId = 'official' | 'symmetric' | 'asymmetric' | 'extended' | 'all';
+type MapPoolId = 'official' | 'advance' | 'symmetric' | 'asymmetric' | 'extended' | 'all';
 type SideMode2p = 'asym_both' | 'all_both' | 'swapped' | 'normal';
 
 interface BattleTask {
@@ -68,6 +68,8 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
 
   const poolMaps = useMemo<TournamentMapSpec[]>(() => {
     switch (mapPool) {
+      case 'advance':
+        return ADVANCE_MAPS;
       case 'symmetric':
         return EXTENDED_1V1_MAPS.filter((m) => m.category === 'symmetric');
       case 'asymmetric':
@@ -432,7 +434,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
               All-Map Battle Results ({totalMaps} Maps{totalBattles !== totalMaps ? ` · ${totalBattles} Battles` : ''})
             </h2>
             <p className="text-sm text-slate-400">
-              Simulate one lineup across official, symmetric 1v1, asymmetric 1v1, or all {ALL_MAPS.length} arenas—with automatic P0↔P1 spawn swapping on asymmetric maps.
+              Simulate one lineup across official, advance floating-portal, symmetric 1v1, asymmetric 1v1, or all {ALL_MAPS.length} arenas—with automatic P0↔P1 spawn swapping on asymmetric maps.
             </p>
           </div>
 
@@ -444,6 +446,7 @@ export const AllMapsBattlesView: React.FC<AllMapsBattlesViewProps> = ({
               className="px-2.5 py-1.5 text-xs font-medium bg-[#0b0f17] text-slate-100 border border-[#263248] rounded-lg focus:outline-none focus:border-sky-500"
             >
               <option value="official">Official 20 (m01–m20)</option>
+              <option value="advance">Advance Maps — Floating Portals ({ADVANCE_MAPS.length})</option>
               <option value="symmetric">Symmetric 1v1 (98)</option>
               <option value="asymmetric">Asymmetric 1v1 (30)</option>
               <option value="extended">All Extended 1v1 (128)</option>

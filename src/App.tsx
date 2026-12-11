@@ -21,6 +21,7 @@ import { TournamentMapsView } from './components/TournamentMapsView';
 import { BOT_PROFILES, createBotController } from './game/bots';
 import { MatchSession } from './game/engine';
 import {
+  ADVANCE_MAPS,
   ALL_MAPS,
   ARCHETYPE_LABELS,
   EXTENDED_1V1_MAPS,
@@ -422,6 +423,13 @@ export default function App() {
                     </option>
                   ))}
                 </optgroup>
+                <optgroup label={`Advance Maps — Floating Portals (${ADVANCE_MAPS.length})`}>
+                  {ADVANCE_MAPS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id} · {m.name} ({m.width}×{m.height})
+                    </option>
+                  ))}
+                </optgroup>
                 <optgroup label={`Symmetric 1v1 (${symmetric1v1Maps.length})`}>
                   {symmetric1v1Maps.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -439,7 +447,14 @@ export default function App() {
               </select>
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
-                <span className="text-slate-300 truncate">
+                <span
+                  className={
+                    activeMapSpec.category === 'advance'
+                      ? 'text-purple-300 font-semibold truncate'
+                      : 'text-slate-300 truncate'
+                  }
+                >
+                  {activeMapSpec.category === 'advance' ? 'Advance · ' : ''}
                   {ARCHETYPE_LABELS[activeMapSpec.archetype ?? 'tournament']}
                 </span>
                 <span

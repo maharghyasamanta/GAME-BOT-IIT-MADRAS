@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowUpDown, Download, Play } from 'lucide-react';
 import {
+  ADVANCE_MAPS,
   ALL_MAPS,
   ARCHETYPE_LABELS,
   EXTENDED_1V1_MAPS,
@@ -15,7 +16,7 @@ interface TournamentMapsViewProps {
 }
 
 type SortKey = 'id' | 'ore' | 'rock_pct' | 'mines' | 'oil' | 'area';
-type CategoryFilter = 'all' | 'official' | 'symmetric' | 'asymmetric';
+type CategoryFilter = 'all' | 'official' | 'advance' | 'symmetric' | 'asymmetric';
 
 export const TournamentMapsView: React.FC<TournamentMapsViewProps> = ({
   activeMapId,
@@ -112,7 +113,7 @@ export const TournamentMapsView: React.FC<TournamentMapsViewProps> = ({
             1v1 &amp; Tournament Map Library ({ALL_MAPS.length} Maps)
           </h2>
           <p className="text-sm text-slate-400">
-            {TOURNAMENT_MAPS.length} official tournament caverns plus {EXTENDED_1V1_MAPS.length} symmetric &amp; asymmetric 1v1 arenas across {availableArchetypes.length} map types.
+            {TOURNAMENT_MAPS.length} official caverns, {ADVANCE_MAPS.length} advance floating-portal maps, and {EXTENDED_1V1_MAPS.length} symmetric &amp; asymmetric 1v1 arenas across {availableArchetypes.length} map types.
           </p>
         </div>
 
@@ -122,6 +123,7 @@ export const TournamentMapsView: React.FC<TournamentMapsViewProps> = ({
               [
                 { id: 'all', label: `All (${ALL_MAPS.length})` },
                 { id: 'official', label: `Official (${TOURNAMENT_MAPS.length})` },
+                { id: 'advance', label: `Advance (${ADVANCE_MAPS.length})` },
                 { id: 'symmetric', label: `Symmetric (${symCount})` },
                 { id: 'asymmetric', label: `Asymmetric (${asymCount})` },
               ] as const
@@ -251,7 +253,16 @@ export const TournamentMapsView: React.FC<TournamentMapsViewProps> = ({
                   </td>
                   <td className="py-2.5 px-3.5 whitespace-nowrap">
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="text-slate-200 font-medium">{ARCHETYPE_LABELS[arch]}</span>
+                      <span
+                        className={
+                          m.category === 'advance'
+                            ? 'text-purple-300 font-semibold'
+                            : 'text-slate-200 font-medium'
+                        }
+                      >
+                        {m.category === 'advance' ? 'Advance · ' : ''}
+                        {ARCHETYPE_LABELS[arch]}
+                      </span>
                       <span className="text-slate-600" aria-hidden="true">·</span>
                       <span className={isAsym ? 'text-amber-400 font-mono' : 'text-sky-400 font-mono'}>
                         {SYMMETRY_LABELS[sym]}

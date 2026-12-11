@@ -121,7 +121,10 @@ export function generateMap(cfg: GameConfig, players: number, seed: number): Gen
   const effectiveArchetype: MapArchetype = cfg.archetype ?? 'standard';
 
   for (let attempt = 0; attempt < 40; attempt++) {
-    const map = tryGenerateExtended(cfg, players, seed, rng, effectiveSymmetry, effectiveArchetype);
+    const map =
+      effectiveArchetype === 'floating_portals'
+        ? tryGenerateFloatingPortals(cfg, players, seed, rng, effectiveSymmetry)
+        : tryGenerateExtended(cfg, players, seed, rng, effectiveSymmetry, effectiveArchetype);
     if (map) return map;
   }
   throw new Error(
@@ -1303,6 +1306,1161 @@ function tryGenerateExtended(
     players: P,
     symmetry,
     archetype,
+    rock,
+    hazard,
+    oil,
+    ore,
+    portalAt,
+    portals,
+    sites,
+    totalOre,
+    rockCount,
+    rockPct: Math.round((rockCount * 1000) / N) / 10,
+    mineCount,
+    oilCount,
+  };
+}
+
+interface FloatingIsland {
+  id: number;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  role: 'home' | 'center' | 'mid' | 'flank' | 'twin';
+  cells: number[];
+}
+
+/**
+ * Deterministic Floating Portals map generator.
+ * Carves physically separated floating islands suspended in impassable rock void
+ * (zero land bridges between islands) and connects every island & player vault
+ * exclusively through paired warp portals.
+ */
+function tryGenerateFloatingPortals(
+  cfg: GameConfig,
+  P: number,
+  seed: number,
+  rng: SplitMix64,
+  symmetry: MapSymmetry
+): GeneratedMap | null {
+  const W = cfg.width;
+  const H = cfg.height;
+  const N = W * H;
+  const cx = Math.trunc(W / 2);
+  const cy = Math.trunc(H / 2);
+  const midX = (W - 1) / 2;
+  const midY = (H - 1) / 2;
+
+  const rock = new Uint8Array(N).fill(1);
+  const islandId = new Int16Array(N).fill(-1);
+  const hazard = new Uint8Array(N);
+  const oil = new Uint8Array(N);
+  const ore = new Int32Array(N);
+  const portalAt = new Int32Array(N).fill(-1);
+  const portals: Array<[number, number]> = [];
+
+  const idx = (x: number, y: number) => y * W + x;
+  const inb = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H;
+  const manhattan = (x1: number, y1: number, x2: number, y2: number) => Math.abs(x1 - x2) + Math.abs(y1 - y2);
+  const useSym = symmetry !== 'asymmetric';
+  const orbit = (x: number, y: number) => getOrbit(x, y, W, H, P, symmetry);
+  const canonical = (x: number, y: number) => {
+    const me = idx(x, y);
+    for (const [a, b] of orbit(x, y)) {
+      if (idx(a, b) < me) return false;
+    }
+    return true;
+  };
+  const setOrbit = (grid: Uint8Array, x: number, y: number, v: number) => {
+    for (const [a, b] of orbit(x, y)) {
+      if (inb(a, b)) grid[idx(a, b)] = v;
+    }
+  };
+
+  // Minimum solid rock moat between distinct floating islands (guarantees zero land bridges)
+  const moat = Math.min(W, H) <= 22 ? 1 : 2;
+  const islands: FloatingIsland[] = [];
+
+  const canCarveCell = (x: number, y: number, myId: number): boolean => {
+    if (!inb(x, y)) return false;
+    const cur = islandId[idx(x, y)];
+    if (cur >= 0 && cur !== myId) return false;
+    for (let dy = -moat; dy <= moat; dy++) {
+      for (let dx = -moat; dx <= moat; dx++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inb(nx, ny)) continue;
+        const nid = islandId[idx(nx, ny)];
+        if (nid >= 0 && nid !== myId) return false;
+      }
+    }
+    return true;
+  };
+
+  // Shape predicate for an organic/geometric floating island centered at (0, 0)
+  const inShape = (dx: number, dy: number, rx: number, ry: number, shape: number, wobblePhase: number): boolean => {
+    const nx = dx / Math.max(1, rx);
+    const ny = dy / Math.max(1, ry);
+    if (shape === 1) {
+      // Chamfered bastion platform
+      return Math.abs(dx) <= rx && Math.abs(dy) <= ry && Math.abs(dx) + Math.abs(dy) <= rx + ry - 1;
+    }
+    if (shape === 2) {
+      // Crystal diamond / octagon
+      return Math.abs(nx) + Math.abs(ny) <= 1.28 && Math.abs(nx) <= 1.02 && Math.abs(ny) <= 1.02;
+    }
+    // Organic rounded ellipse with gentle symmetric modulation
+    const angle = Math.atan2(ny, nx);
+    const mod = shape === 3 ? 0.12 * Math.cos(4 * angle + wobblePhase) : 0.08 * Math.cos(2 * angle + wobblePhase);
+    return nx * nx + ny * ny <= 1.04 + mod;
+  };
+
+  const finalizeIslandCells = (isl: FloatingIsland) => {
+    // Keep only cells 4-connected to the island anchor (cx, cy)
+    const start = idx(isl.cx, isl.cy);
+    if (!inb(isl.cx, isl.cy) || islandId[start] !== isl.id) {
+      isl.cells = [];
+      return;
+    }
+    const seen = new Uint8Array(N);
+    const q: number[] = [start];
+    seen[start] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const x = c % W;
+      const y = Math.trunc(c / W);
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (!inb(nx, ny)) continue;
+        const ni = idx(nx, ny);
+        if (islandId[ni] === isl.id && !seen[ni]) {
+          seen[ni] = 1;
+          q.push(ni);
+        }
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      if (islandId[i] === isl.id && !seen[i]) {
+        islandId[i] = -1;
+        rock[i] = 1;
+      }
+    }
+    isl.cells = q;
+  };
+
+  // Carve a single center-symmetric island spanning (midX, midY)
+  const carveCenterIsland = (rx: number, ry: number, shape: number): FloatingIsland | null => {
+    const id = islands.length;
+    const wobble = (rng.range(0, 3) * Math.PI) / 4;
+    const carved: number[] = [];
+    const maxR = Math.ceil(Math.max(rx, ry)) + 1;
+    for (let y = Math.max(1, Math.floor(midY - maxR)); y <= Math.min(H - 2, Math.ceil(midY + maxR)); y++) {
+      for (let x = Math.max(1, Math.floor(midX - maxR)); x <= Math.min(W - 2, Math.ceil(midX + maxR)); x++) {
+        if (useSym && !canonical(x, y)) continue;
+        const dx = x - midX;
+        const dy = y - midY;
+        if (!inShape(dx, dy, rx, ry, shape, wobble)) continue;
+        const pts = useSym ? orbit(x, y) : [[x, y] as [number, number]];
+        let ok = true;
+        for (const [px, py] of pts) {
+          if (!canCarveCell(px, py, id)) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        for (const [px, py] of pts) {
+          const ci = idx(px, py);
+          if (islandId[ci] !== id) {
+            rock[ci] = 0;
+            islandId[ci] = id;
+            carved.push(ci);
+          }
+        }
+      }
+    }
+    if (carved.length < 12) {
+      for (const ci of carved) {
+        rock[ci] = 1;
+        islandId[ci] = -1;
+      }
+      return null;
+    }
+    // Optional decorative inner rock core on large center islands (shape === 3)
+    if (shape === 3 && rx >= 5 && ry >= 5) {
+      const cpts = useSym ? orbit(cx, cy) : [[cx, cy] as [number, number]];
+      for (const [px, py] of cpts) {
+        if (inb(px, py) && islandId[idx(px, py)] === id) {
+          rock[idx(px, py)] = 1;
+          islandId[idx(px, py)] = -1;
+        }
+      }
+    }
+    // Pick anchor inside the carved region
+    let anchor = idx(cx, cy);
+    if (islandId[anchor] !== id) anchor = carved[0];
+    const isl: FloatingIsland = {
+      id,
+      cx: anchor % W,
+      cy: Math.trunc(anchor / W),
+      rx,
+      ry,
+      role: 'center',
+      cells: [],
+    };
+    finalizeIslandCells(isl);
+    if (isl.cells.length < 12) {
+      for (const ci of isl.cells) {
+        rock[ci] = 1;
+        islandId[ci] = -1;
+      }
+      return null;
+    }
+    islands.push(isl);
+    return isl;
+  };
+
+  // Carve an orbit of distinct mirrored floating islands (1 island per distinct orbit anchor)
+  const carveOrbitIslands = (
+    ax: number,
+    ay: number,
+    rx: number,
+    ry: number,
+    shape: number,
+    role: FloatingIsland['role'],
+    forceKeepDiscR2 = 0
+  ): FloatingIsland[] => {
+    const rawAnchors = useSym ? orbit(ax, ay) : [[ax, ay] as [number, number]];
+    // Deduplicate anchors
+    const anchors: Array<[number, number]> = [];
+    const seenAnchor = new Set<number>();
+    for (const [ox, oy] of rawAnchors) {
+      if (!inb(ox, oy)) continue;
+      const k = idx(ox, oy);
+      if (!seenAnchor.has(k)) {
+        seenAnchor.add(k);
+        anchors.push([ox, oy]);
+      }
+    }
+    if (anchors.length === 0) return [];
+    // Ensure orbit anchors are far enough apart to stay separate floating islands
+    for (let i = 0; i < anchors.length; i++) {
+      for (let j = i + 1; j < anchors.length; j++) {
+        if (manhattan(anchors[i][0], anchors[i][1], anchors[j][0], anchors[j][1]) < moat + 4) {
+          return [];
+        }
+      }
+    }
+
+    const baseId = islands.length;
+    const created: FloatingIsland[] = anchors.map(([ox, oy], k) => ({
+      id: baseId + k,
+      cx: ox,
+      cy: oy,
+      rx,
+      ry,
+      role,
+      cells: [],
+    }));
+    const wobble = (rng.range(0, 3) * Math.PI) / 4;
+    const carvedByIdx: number[][] = anchors.map(() => []);
+
+    const maxR = Math.ceil(Math.max(rx, ry)) + 1;
+    for (let dy = -maxR; dy <= maxR; dy++) {
+      for (let dx = -maxR; dx <= maxR; dx++) {
+        const mustKeep = forceKeepDiscR2 > 0 && dx * dx + dy * dy <= forceKeepDiscR2;
+        if (!mustKeep && !inShape(dx, dy, rx, ry, shape, wobble)) continue;
+        const x = ax + dx;
+        const y = ay + dy;
+        if (!inb(x, y)) continue;
+        const mapped = useSym ? orbit(x, y) : [[x, y] as [number, number]];
+        // Map each point in orbit to its corresponding anchor island
+        let allValid = true;
+        const toAssign: Array<{ ci: number; k: number }> = [];
+        for (let k = 0; k < anchors.length; k++) {
+          const pt = mapped[k] ?? mapped[0];
+          const px = pt[0];
+          const py = pt[1];
+          if (!inb(px, py) || !canCarveCell(px, py, baseId + k)) {
+            allValid = false;
+            break;
+          }
+          // Also check mutual separation between the newly carved orbit siblings themselves
+          for (let j = 0; j < k; j++) {
+            const p2 = mapped[j] ?? mapped[0];
+            if (Math.max(Math.abs(px - p2[0]), Math.abs(py - p2[1])) <= moat) {
+              allValid = false;
+              break;
+            }
+          }
+          if (!allValid) break;
+          toAssign.push({ ci: idx(px, py), k });
+        }
+        if (!allValid) continue;
+        for (const { ci, k } of toAssign) {
+          if (islandId[ci] !== baseId + k) {
+            rock[ci] = 0;
+            islandId[ci] = baseId + k;
+            carvedByIdx[k].push(ci);
+          }
+        }
+      }
+    }
+
+    // Finalize and verify minimum viable size for every sibling island
+    let ok = true;
+    const minCells = role === 'home' ? 16 : 9;
+    for (let k = 0; k < created.length; k++) {
+      finalizeIslandCells(created[k]);
+      if (created[k].cells.length < minCells) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) {
+      for (const cells of carvedByIdx) {
+        for (const ci of cells) {
+          rock[ci] = 1;
+          islandId[ci] = -1;
+        }
+      }
+      return [];
+    }
+    for (const isl of created) islands.push(isl);
+    return created;
+  };
+
+  // 1. Choose Vault Sites & Carve Home Floating Islands
+  let sites: Array<[number, number]> = [];
+  let homeIslands: FloatingIsland[] = [];
+  const twinIslands: FloatingIsland[] = [];
+
+  const padX = Math.max(3, Math.min(6, Math.trunc(W / 7)));
+  const padY = Math.max(3, Math.min(6, Math.trunc(H / 7)));
+  const homeRx = Math.max(3, Math.min(5, Math.trunc(W / 8)));
+  const homeRy = Math.max(3, Math.min(5, Math.trunc(H / 8)));
+  const baseShape = rng.range(0, 2);
+
+  if (symmetry === 'asymmetric') {
+    if (P === 1) {
+      sites = [[padX, padY]];
+    } else if (P === 4) {
+      sites = [
+        [padX, padY],
+        [W - 1 - padX, padY + rng.range(0, 1)],
+        [W - 1 - padX - rng.range(0, 1), H - 1 - padY],
+        [padX + rng.range(0, 1), H - 1 - padY],
+      ];
+    } else {
+      const asymLayout = (seed + rng.range(0, 2)) % 3;
+      if (asymLayout === 0) {
+        sites = [
+          [padX, padY],
+          [W - 1 - padX, H - 1 - padY - rng.range(0, Math.max(1, Math.trunc(H / 6)))],
+        ];
+      } else if (asymLayout === 1) {
+        sites = [
+          [padX, Math.max(padY, Math.min(H - 1 - padY, cy + rng.range(-2, 2)))],
+          [W - 1 - padX, padY + rng.range(0, 1)],
+        ];
+      } else {
+        sites = [
+          [padX + rng.range(0, 2), H - 1 - padY],
+          [W - 1 - padX, padY + rng.range(0, 2)],
+        ];
+      }
+    }
+    for (let p = 0; p < sites.length; p++) {
+      const [sx, sy] = sites[p];
+      const rx = Math.max(3, Math.min(5, homeRx + (p === 1 ? 1 : 0)));
+      const ry = Math.max(3, Math.min(5, homeRy + (p === 0 ? 1 : 0)));
+      const carved = carveOrbitIslands(sx, sy, rx, ry, (baseShape + p) % 3, 'home', 5);
+      if (carved.length === 0) return null;
+      homeIslands.push(carved[0]);
+    }
+  } else {
+    let vx: number;
+    let vy: number;
+    if (symmetry === 'horizontal') {
+      vx = padX;
+      vy = Math.max(padY, Math.min(H - 1 - padY, cy + rng.range(-Math.trunc(H / 8), Math.trunc(H / 8))));
+    } else if (symmetry === 'vertical') {
+      vx = Math.max(padX, Math.min(W - 1 - padX, cx + rng.range(-Math.trunc(W / 8), Math.trunc(W / 8))));
+      vy = padY;
+    } else if (symmetry === 'diagonal') {
+      vx = padX;
+      vy = padY;
+    } else {
+      vx = padX + rng.range(0, Math.min(1, Math.max(0, Math.trunc(W / 24))));
+      vy = padY + rng.range(0, Math.min(1, Math.max(0, Math.trunc(H / 24))));
+    }
+    const carved = carveOrbitIslands(vx, vy, homeRx, homeRy, baseShape, 'home', 5);
+    if (carved.length === 0) return null;
+
+    if (P === 1) {
+      sites = [[carved[0].cx, carved[0].cy]];
+      homeIslands = [carved[0]];
+    } else if (P === 2 && symmetry === 'quad' && carved.length >= 4) {
+      sites = [
+        [carved[0].cx, carved[0].cy],
+        [carved[2].cx, carved[2].cy],
+      ];
+      homeIslands = [carved[0], carved[2]];
+      carved[1].role = 'twin';
+      carved[3].role = 'twin';
+      twinIslands.push(carved[1], carved[3]);
+    } else {
+      if (carved.length < P) return null;
+      for (let p = 0; p < P; p++) {
+        sites.push([carved[p].cx, carved[p].cy]);
+        homeIslands.push(carved[p]);
+      }
+    }
+  }
+
+  // 2. Carve Floating Mid / Center / Flank / Sanctuary Islands by Topology Variant
+  const variant = Math.abs(seed) % 5;
+  let centerIsland: FloatingIsland | null = null;
+  const midIslands: FloatingIsland[] = [];
+  const flankIslands: FloatingIsland[] = [];
+  const islandShape = rng.range(0, 3);
+
+  if (symmetry === 'asymmetric') {
+    // Organic asymmetric floating archipelago
+    const offCx = Math.max(6, Math.min(W - 7, cx + rng.range(-2, 2)));
+    const offCy = Math.max(6, Math.min(H - 7, cy + rng.range(-2, 2)));
+    const cList = carveOrbitIslands(
+      offCx,
+      offCy,
+      Math.max(3, Math.min(6, Math.trunc(W / 7))),
+      Math.max(3, Math.min(5, Math.trunc(H / 6))),
+      islandShape,
+      'center'
+    );
+    if (cList.length > 0) centerIsland = cList[0];
+
+    const extraTargets = rng.range(3, 5);
+    for (let k = 0; k < extraTargets; k++) {
+      for (let tries = 0; tries < 25; tries++) {
+        const ix = rng.range(4, W - 5);
+        const iy = rng.range(4, H - 5);
+        const rx = rng.range(2, Math.max(3, Math.min(5, Math.trunc(W / 8))));
+        const ry = rng.range(2, Math.max(3, Math.min(4, Math.trunc(H / 7))));
+        const res = carveOrbitIslands(ix, iy, rx, ry, rng.range(0, 2), k % 2 === 0 ? 'mid' : 'flank');
+        if (res.length > 0) {
+          if (k % 2 === 0) midIslands.push(...res);
+          else flankIslands.push(...res);
+          break;
+        }
+      }
+    }
+  } else if (variant === 3 && Math.min(W, H) >= 24) {
+    // Dual / Quad Contested Sanctuaries (no single central hub; two or four floating arenas)
+    const sanctRx = Math.max(3, Math.min(5, Math.trunc(W / 7)));
+    const sanctRy = Math.max(3, Math.min(5, Math.trunc(H / 7)));
+    const sx =
+      symmetry === 'horizontal'
+        ? cx
+        : symmetry === 'vertical'
+          ? Math.max(4, Math.trunc(W * 0.25))
+          : W - 1 - Math.max(4, Math.trunc(W * 0.22));
+    const sy =
+      symmetry === 'horizontal'
+        ? Math.max(4, Math.trunc(H * 0.24))
+        : symmetry === 'vertical'
+          ? cy
+          : Math.max(4, Math.trunc(H * 0.24));
+    const sancts = carveOrbitIslands(sx, sy, sanctRx, sanctRy, 1, 'mid');
+    midIslands.push(...sancts);
+    // Optional second pair of outer sanctuaries on larger maps
+    if (W >= 36 && H >= 26) {
+      const fx = symmetry === 'horizontal' ? Math.max(5, Math.trunc(W * 0.34)) : Math.max(5, Math.trunc(W * 0.24));
+      const fy = symmetry === 'horizontal' ? Math.max(4, Math.trunc(H * 0.78)) : Math.max(5, Math.trunc(H * 0.76));
+      const extra = carveOrbitIslands(fx, fy, Math.max(2, sanctRx - 1), Math.max(2, sanctRy - 1), 2, 'flank');
+      flankIslands.push(...extra);
+    }
+    // Fallback center if sanctuaries couldn't carve due to aspect ratio
+    if (midIslands.length === 0) {
+      centerIsland = carveCenterIsland(Math.max(3, Math.trunc(W / 7)), Math.max(3, Math.trunc(H / 7)), islandShape);
+    }
+  } else {
+    // Central Motherlode Island (present in variants 0, 1, 2, 4)
+    const cRx = Math.max(3, Math.min(7, Math.trunc(W / (variant === 0 ? 5.5 : 6.5))));
+    const cRy = Math.max(3, Math.min(6, Math.trunc(H / (variant === 0 ? 5.5 : 6.5))));
+    centerIsland = carveCenterIsland(cRx, cRy, variant === 4 ? 1 : islandShape);
+
+    // Stepping-stone / mid islands or orbital flanks
+    const candidateCoords: Array<[number, number, number, number, FloatingIsland['role']]> = [];
+    if (variant === 1) {
+      // Stepping-stones between home and center + outer flanks
+      const mx = Math.round((homeIslands[0].cx * 0.52 + cx * 0.48));
+      const my = Math.round((homeIslands[0].cy * 0.2 + (H - 1 - homeIslands[0].cy) * 0.8));
+      candidateCoords.push([mx, my, Math.max(2, Math.trunc(W / 10)), Math.max(2, Math.trunc(H / 9)), 'mid']);
+      const fx = Math.round((homeIslands[0].cx + cx) / 2);
+      const fy = Math.max(3, Math.min(H - 4, homeIslands[0].cy < cy ? H - 4 : 3));
+      candidateCoords.push([fx, fy, Math.max(2, Math.trunc(W / 11)), Math.max(2, Math.trunc(H / 10)), 'flank']);
+    } else if (variant === 2) {
+      // Orbital ring atolls around center
+      candidateCoords.push([
+        W - 1 - padX,
+        padY,
+        Math.max(3, Math.trunc(W / 9)),
+        Math.max(3, Math.trunc(H / 9)),
+        'mid',
+      ]);
+      candidateCoords.push([
+        cx,
+        Math.max(3, Math.trunc(H * 0.16)),
+        Math.max(2, Math.trunc(W / 10)),
+        Math.max(2, Math.trunc(H / 10)),
+        'flank',
+      ]);
+      candidateCoords.push([
+        Math.max(3, Math.trunc(W * 0.16)),
+        cy,
+        Math.max(2, Math.trunc(W / 10)),
+        Math.max(2, Math.trunc(H / 10)),
+        'flank',
+      ]);
+    } else if (variant === 4) {
+      // Sky-Grid Citadel platforms
+      candidateCoords.push([
+        W - 1 - padX,
+        padY,
+        Math.max(3, Math.trunc(W / 9)),
+        Math.max(3, Math.trunc(H / 9)),
+        'mid',
+      ]);
+      candidateCoords.push([
+        cx,
+        padY,
+        Math.max(3, Math.trunc(W / 10)),
+        Math.max(2, Math.trunc(H / 10)),
+        'flank',
+      ]);
+      candidateCoords.push([
+        padX,
+        cy,
+        Math.max(2, Math.trunc(W / 10)),
+        Math.max(3, Math.trunc(H / 10)),
+        'flank',
+      ]);
+    } else {
+      // Variant 0: Classic Hub Nexus + 2-4 satellite treasure islands
+      candidateCoords.push([
+        W - 1 - padX,
+        padY,
+        Math.max(3, Math.trunc(W / 9)),
+        Math.max(3, Math.trunc(H / 9)),
+        'flank',
+      ]);
+      if (W >= 36) {
+        candidateCoords.push([
+          Math.max(4, Math.trunc(W * 0.28)),
+          H - 1 - Math.max(3, Math.trunc(H * 0.18)),
+          Math.max(2, Math.trunc(W / 11)),
+          Math.max(2, Math.trunc(H / 10)),
+          'mid',
+        ]);
+      }
+      if (H >= 34) {
+        candidateCoords.push([
+          W - 1 - Math.max(3, Math.trunc(W * 0.18)),
+          Math.max(4, Math.trunc(H * 0.28)),
+          Math.max(2, Math.trunc(W / 10)),
+          Math.max(2, Math.trunc(H / 11)),
+          'mid',
+        ]);
+      }
+    }
+
+    for (const [ix, iy, rx, ry, role] of candidateCoords) {
+      const res = carveOrbitIslands(ix, iy, rx, ry, variant === 4 ? 1 : rng.range(0, 2), role);
+      if (res.length > 0) {
+        if (role === 'mid') midIslands.push(...res);
+        else flankIslands.push(...res);
+      }
+    }
+
+    // Try adding 1-2 extra floating satellite islands if space remains on larger maps
+    if (W * H >= 900 && islands.length < 7) {
+      for (let extra = 0; extra < 2; extra++) {
+        for (let tries = 0; tries < 20; tries++) {
+          const ix = rng.range(4, W - 5);
+          const iy = rng.range(4, H - 5);
+          const res = carveOrbitIslands(ix, iy, 3, 3, rng.range(0, 2), 'flank');
+          if (res.length > 0) {
+            flankIslands.push(...res);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (islands.length < Math.max(2, sites.length)) return null;
+
+  // 3. Portal Network Construction (Guarantees Connected Floating Islands)
+  const nearVault = (x: number, y: number, r2: number) => {
+    for (const [sx, sy] of sites) {
+      if ((x - sx) * (x - sx) + (y - sy) * (y - sy) <= r2) return true;
+    }
+    return false;
+  };
+
+  const countOpenNeighbors = (x: number, y: number) => {
+    let c = 0;
+    for (let d = 0; d < 4; d++) {
+      const nx = x + DX[d];
+      const ny = y + DY[d];
+      if (inb(nx, ny) && !rock[idx(nx, ny)]) c++;
+    }
+    return c;
+  };
+
+  const portalDistOk = (x: number, y: number, minSep: number) => {
+    for (const [pa, pb] of portals) {
+      if (manhattan(x, y, pa % W, Math.trunc(pa / W)) < minSep) return false;
+      if (manhattan(x, y, pb % W, Math.trunc(pb / W)) < minSep) return false;
+    }
+    return true;
+  };
+
+  const pickCellOnIsland = (
+    isl: FloatingIsland,
+    aimX: number,
+    aimY: number,
+    minSep: number,
+    minVaultManhattan: number,
+    maxVaultManhattan = 999
+  ): number => {
+    let best = -1;
+    let bestScore = 1e9;
+    for (const c of isl.cells) {
+      if (rock[c] || portalAt[c] >= 0) continue;
+      const x = c % W;
+      const y = Math.trunc(c / W);
+      let vaultOk = true;
+      let dHome = 0;
+      for (const [sx, sy] of sites) {
+        const d = manhattan(x, y, sx, sy);
+        if (d < minVaultManhattan) {
+          vaultOk = false;
+          break;
+        }
+      }
+      if (!vaultOk) continue;
+      if (isl.role === 'home') {
+        dHome = manhattan(x, y, isl.cx, isl.cy);
+        if (dHome > maxVaultManhattan) continue;
+      }
+      if (!portalDistOk(x, y, minSep)) continue;
+      const openN = countOpenNeighbors(x, y);
+      if (openN < 2) continue;
+      const score = manhattan(x, y, aimX, aimY) * 10 - openN * 2 + (rng.pct() % 5);
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  };
+
+  // Link islA <-> islB symmetrically (adds orbit-mirrored portal pairs)
+  const linkIslands = (islA: FloatingIsland, islB: FloatingIsland): boolean => {
+    if (islA.id === islB.id) return false;
+    for (const [minSep, minV, maxV] of [
+      [3, 3, 5],
+      [2, 3, 7],
+      [2, 2, 99],
+    ] as const) {
+      const cA = pickCellOnIsland(islA, islB.cx, islB.cy, minSep, minV, maxV);
+      if (cA < 0) continue;
+      const cB = pickCellOnIsland(islB, islA.cx, islA.cy, minSep, minV, maxV);
+      if (cB < 0) continue;
+
+      const xA = cA % W;
+      const yA = Math.trunc(cA / W);
+      const xB = cB % W;
+      const yB = Math.trunc(cB / W);
+      const orbA = useSym ? orbit(xA, yA) : [[xA, yA] as [number, number]];
+      const orbB = useSym ? orbit(xB, yB) : [[xB, yB] as [number, number]];
+
+      // Deduplicate mirrored pair list (e.g. if (a,b) and (b,a) appear in orbit)
+      const pairList: Array<[number, number]> = [];
+      const usedCells = new Set<number>();
+      let valid = true;
+      for (let k = 0; k < orbA.length; k++) {
+        const ptA = orbA[k];
+        const ptB = orbB[k] ?? orbB[0];
+        if (!inb(ptA[0], ptA[1]) || !inb(ptB[0], ptB[1])) {
+          valid = false;
+          break;
+        }
+        const a = idx(ptA[0], ptA[1]);
+        const b = idx(ptB[0], ptB[1]);
+        if (a === b || rock[a] || rock[b] || portalAt[a] >= 0 || portalAt[b] >= 0) {
+          valid = false;
+          break;
+        }
+        if (islandId[a] < 0 || islandId[b] < 0 || islandId[a] === islandId[b]) {
+          valid = false;
+          break;
+        }
+        // Skip duplicate reversed pair if orbit swaps A and B
+        if (usedCells.has(a) && usedCells.has(b)) continue;
+        if (usedCells.has(a) || usedCells.has(b)) {
+          valid = false;
+          break;
+        }
+        // Check vault clearance and portal spacing
+        let clear = true;
+        for (const [sx, sy] of sites) {
+          if (manhattan(ptA[0], ptA[1], sx, sy) < minV || manhattan(ptB[0], ptB[1], sx, sy) < minV) {
+            clear = false;
+            break;
+          }
+        }
+        if (!clear || !portalDistOk(ptA[0], ptA[1], minSep) || !portalDistOk(ptB[0], ptB[1], minSep)) {
+          valid = false;
+          break;
+        }
+        // Also ensure endpoints in this batch aren't adjacent to each other on the same island
+        for (const uc of usedCells) {
+          const ux = uc % W;
+          const uy = Math.trunc(uc / W);
+          if (
+            (islandId[uc] === islandId[a] && manhattan(ux, uy, ptA[0], ptA[1]) < minSep) ||
+            (islandId[uc] === islandId[b] && manhattan(ux, uy, ptB[0], ptB[1]) < minSep)
+          ) {
+            valid = false;
+            break;
+          }
+        }
+        if (!valid) break;
+        usedCells.add(a);
+        usedCells.add(b);
+        pairList.push([a, b]);
+      }
+
+      if (valid && pairList.length > 0) {
+        for (const [a, b] of pairList) {
+          const pIdx = portals.length;
+          portalAt[a] = pIdx;
+          portalAt[b] = pIdx;
+          portals.push([a, b]);
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Direct cross-mirror portal linking an island to its symmetric twin (e.g. Mid 0 <-> Mid 1)
+  const linkMirrorIsland = (islA: FloatingIsland): boolean => {
+    if (!useSym) return false;
+    for (const [minSep, minV] of [
+      [3, 3],
+      [2, 2],
+    ] as const) {
+      const cA = pickCellOnIsland(islA, cx, cy, minSep, minV, 99);
+      if (cA < 0) continue;
+      const orb = orbit(cA % W, Math.trunc(cA / W));
+      if (orb.length < 2) continue;
+      const pairs: Array<[number, number]> =
+        orb.length >= 4
+          ? [
+              [idx(orb[0][0], orb[0][1]), idx(orb[2][0], orb[2][1])],
+              [idx(orb[1][0], orb[1][1]), idx(orb[3][0], orb[3][1])],
+            ]
+          : [[idx(orb[0][0], orb[0][1]), idx(orb[1][0], orb[1][1])]];
+      let ok = true;
+      const used = new Set<number>();
+      for (const [a, b] of pairs) {
+        if (
+          a === b ||
+          used.has(a) ||
+          used.has(b) ||
+          rock[a] ||
+          rock[b] ||
+          portalAt[a] >= 0 ||
+          portalAt[b] >= 0 ||
+          islandId[a] < 0 ||
+          islandId[b] < 0 ||
+          islandId[a] === islandId[b]
+        ) {
+          ok = false;
+          break;
+        }
+        const ax = a % W;
+        const ay = Math.trunc(a / W);
+        const bx = b % W;
+        const by = Math.trunc(b / W);
+        if (!portalDistOk(ax, ay, minSep) || !portalDistOk(bx, by, minSep)) {
+          ok = false;
+          break;
+        }
+        for (const [sx, sy] of sites) {
+          if (manhattan(ax, ay, sx, sy) < minV || manhattan(bx, by, sx, sy) < minV) {
+            ok = false;
+            break;
+          }
+        }
+        used.add(a);
+        used.add(b);
+      }
+      if (ok) {
+        for (const [a, b] of pairs) {
+          const pIdx = portals.length;
+          portalAt[a] = pIdx;
+          portalAt[b] = pIdx;
+          portals.push([a, b]);
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Wire up primary topology portals
+  const primaryHome = homeIslands[0];
+  if (centerIsland) {
+    if (variant === 1 && midIslands.length > 0) {
+      // Stepping-stones: Home -> Mid -> Center, plus optional extra Mid <-> Mid or Home -> Center
+      linkIslands(primaryHome, midIslands[0]);
+      linkIslands(midIslands[0], centerIsland);
+      if (cfg.portal_pairs >= 4) linkMirrorIsland(midIslands[0]);
+    } else {
+      // Direct Home -> Center nexus
+      linkIslands(primaryHome, centerIsland);
+      if (midIslands.length > 0) {
+        linkIslands(primaryHome, midIslands[0]);
+        if (cfg.portal_pairs >= 3) linkIslands(midIslands[0], centerIsland);
+      }
+    }
+    if (flankIslands.length > 0) {
+      if (!linkIslands(centerIsland, flankIslands[0])) {
+        linkIslands(primaryHome, flankIslands[0]);
+      }
+      if (cfg.portal_pairs >= 4) {
+        linkIslands(primaryHome, flankIslands[0]);
+      }
+    }
+  } else if (midIslands.length >= 2) {
+    // Dual Sanctuaries: Home connects to Sanctuary 0 AND Sanctuary 1
+    linkIslands(primaryHome, midIslands[0]);
+    linkIslands(primaryHome, midIslands[1]);
+    linkMirrorIsland(midIslands[0]);
+  } else if (homeIslands.length >= 2) {
+    linkIslands(homeIslands[0], homeIslands[1]);
+  }
+
+  // Portal-aware BFS helper to verify & auto-connect any remaining unreached island
+  const portalBfs = (startCell: number): Uint8Array => {
+    const seen = new Uint8Array(N);
+    const q: number[] = [startCell];
+    seen[startCell] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const x = c % W;
+      const y = Math.trunc(c / W);
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (!inb(nx, ny)) continue;
+        const ni = idx(nx, ny);
+        if (!rock[ni] && !seen[ni]) {
+          seen[ni] = 1;
+          q.push(ni);
+        }
+      }
+      const pIdx = portalAt[c];
+      if (pIdx >= 0) {
+        const [pa, pb] = portals[pIdx];
+        const dst = pa === c ? pb : pa;
+        if (!rock[dst] && !seen[dst]) {
+          seen[dst] = 1;
+          q.push(dst);
+        }
+      }
+    }
+    return seen;
+  };
+
+  // Auto-connect any unreached floating island to its nearest reached island
+  for (let pass = 0; pass < islands.length + 2; pass++) {
+    const reached = portalBfs(idx(sites[0][0], sites[0][1]));
+    const unreached = islands.filter((isl) => isl.cells.length > 0 && !reached[isl.cells[0]]);
+    if (unreached.length === 0) break;
+    const reachedIslands = islands.filter((isl) => isl.cells.length > 0 && reached[isl.cells[0]]);
+    let progress = false;
+    for (const target of unreached) {
+      const sortedSources = [...reachedIslands].sort(
+        (a, b) => manhattan(a.cx, a.cy, target.cx, target.cy) - manhattan(b.cx, b.cy, target.cx, target.cy)
+      );
+      for (const src of sortedSources) {
+        if (linkIslands(src, target)) {
+          progress = true;
+          break;
+        }
+      }
+      if (progress) break;
+    }
+    if (!progress) break;
+  }
+
+  // Add bonus cross-links up to desired portal_pairs for high-mobility maps
+  const desiredPairs = Math.max(2, cfg.portal_pairs);
+  if (portals.length < desiredPairs && islands.length >= 3) {
+    for (let attempt = 0; attempt < 12 && portals.length < desiredPairs; attempt++) {
+      const a = islands[rng.range(0, islands.length - 1)];
+      const b = islands[rng.range(0, islands.length - 1)];
+      if (a.id !== b.id) {
+        linkIslands(a, b);
+      }
+    }
+  }
+
+  // 4. Strict Topological Validation:
+  //    (a) Truly Floating: no other vault is reachable from sites[0] by walking alone
+  const landSeen = new Uint8Array(N);
+  {
+    const s0 = idx(sites[0][0], sites[0][1]);
+    if (rock[s0]) return null;
+    const q: number[] = [s0];
+    landSeen[s0] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const x = c % W;
+      const y = Math.trunc(c / W);
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (!inb(nx, ny)) continue;
+        const ni = idx(nx, ny);
+        if (!rock[ni] && !landSeen[ni]) {
+          landSeen[ni] = 1;
+          q.push(ni);
+        }
+      }
+    }
+  }
+  for (let p = 1; p < sites.length; p++) {
+    if (landSeen[idx(sites[p][0], sites[p][1])]) {
+      // Accidental land bridge between player vaults -> reject & retry
+      return null;
+    }
+  }
+
+  //    (b) 100% Portal-Graph Reachability across all vaults
+  const finalReach = portalBfs(idx(sites[0][0], sites[0][1]));
+  for (const [sx, sy] of sites) {
+    if (!finalReach[idx(sx, sy)]) return null;
+  }
+  if (portals.length < 2) return null;
+
+  // Prune any stray unreachable open cells back to rock
+  for (let i = 0; i < N; i++) {
+    if (!rock[i] && !finalReach[i]) {
+      rock[i] = 1;
+      islandId[i] = -1;
+    }
+  }
+
+  // 5. Ore Distribution Across Every Floating Island
+  const acc = new Int32Array(N);
+  const addClusterRaw = (x0: number, y0: number, r: number, peak: number, sym: boolean) => {
+    const R2 = (r + 1) * (r + 1);
+    const targets = sym ? orbit(x0, y0) : [[x0, y0] as [number, number]];
+    for (const [ox, oy] of targets) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const d2 = dx * dx + dy * dy;
+          const x = ox + dx;
+          const y = oy + dy;
+          if (d2 <= r * r + r && inb(x, y)) {
+            acc[idx(x, y)] += Math.trunc((peak * (R2 - d2)) / R2);
+          }
+        }
+      }
+    }
+  };
+
+  // Home starter ore pockets (placed symmetrically on Home Islands, 2-3 tiles from vault)
+  const homeLoopCount = useSym ? 1 : homeIslands.length;
+  for (let h = 0; h < homeLoopCount; h++) {
+    const hi = homeIslands[h];
+    const dirX = hi.cx < cx ? 2 : -2;
+    const dirY = hi.cy < cy ? 1 : -1;
+    addClusterRaw(
+      Math.max(1, Math.min(W - 2, hi.cx + dirX)),
+      Math.max(1, Math.min(H - 2, hi.cy + dirY)),
+      2,
+      Math.trunc(cfg.ore_peak * 0.65),
+      useSym
+    );
+    addClusterRaw(
+      Math.max(1, Math.min(W - 2, hi.cx - Math.sign(dirX))),
+      Math.max(1, Math.min(H - 2, hi.cy + (hi.cy < cy ? 2 : -2))),
+      2,
+      Math.trunc(cfg.ore_peak * 0.5),
+      useSym
+    );
+  }
+
+  // Rich central motherlode
+  if (centerIsland) {
+    const cRad = Math.min(5, Math.max(3, Math.trunc(Math.min(centerIsland.rx, centerIsland.ry))));
+    addClusterRaw(centerIsland.cx, centerIsland.cy, cRad, Math.trunc(cfg.ore_peak * 1.65), false);
+  }
+
+  // Rich ore on every mid / flank / twin floating island (respecting symmetry)
+  const seededIslands = new Set<number>();
+  for (const isl of islands) {
+    if (isl.role === 'home' || isl.role === 'center' || isl.cells.length === 0) continue;
+    if (seededIslands.has(isl.id)) continue;
+    const rad = Math.max(2, Math.min(4, Math.trunc(Math.min(isl.rx, isl.ry))));
+    const scale = isl.role === 'mid' ? 1.35 : isl.role === 'twin' ? 1.25 : 1.15;
+    addClusterRaw(isl.cx, isl.cy, rad, Math.trunc(cfg.ore_peak * scale), useSym);
+    if (useSym) {
+      for (const [ox, oy] of orbit(isl.cx, isl.cy)) {
+        if (inb(ox, oy) && islandId[idx(ox, oy)] >= 0) {
+          seededIslands.add(islandId[idx(ox, oy)]);
+        }
+      }
+    } else {
+      seededIslands.add(isl.id);
+    }
+  }
+
+  // Extra random ore clusters on open island tiles
+  const extraClusters = Math.max(2, Math.trunc(cfg.ore_clusters / 2));
+  for (let k = 0; k < extraClusters; k++) {
+    for (let tries = 0; tries < 40; tries++) {
+      const x = rng.range(1, W - 2);
+      const y = rng.range(1, H - 2);
+      if (rock[idx(x, y)] || nearVault(x, y, 10)) continue;
+      addClusterRaw(x, y, rng.range(2, 3), Math.trunc((cfg.ore_peak * rng.range(70, 110)) / 100), useSym);
+      break;
+    }
+  }
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (useSym && !canonical(x, y)) continue;
+      const noise = rng.range(76, 100);
+      const sprinkle = rng.pct() < 6 ? rng.range(12, 38) : 0;
+      const targets = useSym ? orbit(x, y) : [[x, y] as [number, number]];
+      for (const [a, b] of targets) {
+        if (!inb(a, b)) continue;
+        const i = idx(a, b);
+        ore[i] = rock[i] ? 0 : Math.min(400, Math.trunc((acc[i] * noise) / 100) + sprinkle);
+      }
+    }
+  }
+
+  for (const [sx, sy] of sites) {
+    ore[idx(sx, sy)] = 0;
+  }
+  for (const [pa, pb] of portals) {
+    ore[pa] = 0;
+    ore[pb] = 0;
+  }
+
+  const nearPortal = (x: number, y: number, dist: number) => {
+    for (const [pa, pb] of portals) {
+      if (
+        manhattan(x, y, pa % W, Math.trunc(pa / W)) <= dist ||
+        manhattan(x, y, pb % W, Math.trunc(pb / W)) <= dist
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 6. Oil Slicks (keep vaults & portal landing tiles clean)
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (
+        (useSym && !canonical(x, y)) ||
+        rock[idx(x, y)] ||
+        nearVault(x, y, 9) ||
+        nearPortal(x, y, 1) ||
+        rng.pct() >= cfg.oil_pct
+      ) {
+        continue;
+      }
+      if (useSym) setOrbit(oil, x, y, 1);
+      else oil[idx(x, y)] = 1;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (
+          rng.pct() < 55 &&
+          inb(nx, ny) &&
+          !rock[idx(nx, ny)] &&
+          !nearVault(nx, ny, 9) &&
+          !nearPortal(nx, ny, 1)
+        ) {
+          if (useSym) setOrbit(oil, nx, ny, 1);
+          else oil[idx(nx, ny)] = 1;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    if (rock[i] || portalAt[i] >= 0) oil[i] = 0;
+  }
+
+  // 7. Concealed Mines (keep vaults & portal entry/exit pads safe)
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if ((useSym && !canonical(x, y)) || rock[idx(x, y)] || nearVault(x, y, 10) || nearPortal(x, y, 1)) {
+        continue;
+      }
+      if (rng.pct() < cfg.hazard_pct) {
+        let clear = true;
+        const targets = useSym ? orbit(x, y) : [[x, y] as [number, number]];
+        for (const [a, b] of targets) {
+          if (!inb(a, b)) {
+            clear = false;
+            break;
+          }
+          const c = idx(a, b);
+          if (rock[c] || oil[c] || portalAt[c] >= 0 || nearVault(a, b, 10) || nearPortal(a, b, 1)) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) {
+          if (useSym) setOrbit(hazard, x, y, 1);
+          else hazard[idx(x, y)] = 1;
+        }
+      }
+    }
+  }
+
+  let totalOre = 0;
+  let rockCount = 0;
+  let mineCount = 0;
+  let oilCount = 0;
+  for (let i = 0; i < N; i++) {
+    totalOre += ore[i];
+    if (rock[i]) rockCount++;
+    if (hazard[i]) mineCount++;
+    if (oil[i]) oilCount++;
+  }
+
+  return {
+    width: W,
+    height: H,
+    seed,
+    players: P,
+    symmetry,
+    archetype: 'floating_portals',
     rock,
     hazard,
     oil,
